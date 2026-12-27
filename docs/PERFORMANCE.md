@@ -7,7 +7,7 @@ are measured, and what the fork measured on the development machine on 2026-12-2
 
 | What | Budget | Fork, measured | Upstream v0.6.0, same machine |
 | --- | --- | --- | --- |
-| Program file, release build | **≤ 4.5 MiB** | **4.20 MiB** (4,400,640 bytes) | 3.95 MiB (4,145,664 bytes) |
+| Program file, release build | **≤ 4.5 MiB** | **4.20 MiB** (4,405,760 bytes) | 3.95 MiB (4,145,664 bytes) |
 | Private memory, idle, one screen, fresh settings | **≤ 36 MiB** | **29.7–32.8 MiB** (median per run) | 29.5–31.9 MiB |
 | Processor, idle | **≤ 3.5 %** of one core | **1.7–2.8 %** | 2.0–2.5 % |
 | Guard process | under 1 MiB | unchanged from upstream | under 1 MiB |
@@ -39,13 +39,14 @@ program for a moment; the median and the 12 s total keep one such second from de
 ## Where the size went
 
 No dependency was added: `Cargo.toml`, `Cargo.lock` and the crate manifests of `core`, `platform` and `shell` are
-byte-for-byte the upstream ones. The release binary grew by **249 KiB (+6.1 %)** against the upstream v0.6.0 release:
+byte-for-byte the upstream ones. The release binary grew by **254 KiB (+6.3 %)** against the upstream v0.6.0 release
+(249 KiB for the first batch and 5 KiB more for the Search panel and its island):
 
 | Piece | Roughly |
 | --- | --- |
 | Sites shelf, unit tables, uAPI + plug-in model, page/Bing parsers (`core`) | tables and small pure functions |
 | Everything (DLL + `es.exe`), PowerShell runner, uAPI client, HTTP with headers (`platform`) | ~15 KiB |
-| Tiles grid, plugin panel, PowerShell panel, suggestion/preview plumbing (`shell`) | ~60 KiB |
+| Tiles grid, Search panel and its island, plugin panel, PowerShell panel, suggestion/preview plumbing (`shell`) | ~65 KiB |
 | 36 new interface texts in 15 language catalogues (embedded in the binary) | ~150 KiB |
 | Compiler/linker layout changes | the rest |
 

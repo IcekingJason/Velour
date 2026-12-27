@@ -182,6 +182,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
+        Island::Search => tr("Search"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
@@ -352,6 +353,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
+                ("Win + S", tr("Search")),
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),

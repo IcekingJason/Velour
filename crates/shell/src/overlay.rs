@@ -57,6 +57,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Plugin | What::Shell => Some(Island::Pill),
+        What::Search => Some(Island::Search),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -994,6 +995,8 @@ mod tests {
             for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
+            // Search grows out of the search box on the bar, not the pill.
+            assert_eq!(grows_from(&st, &What::Search), (!floating).then_some(Island::Search));
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }

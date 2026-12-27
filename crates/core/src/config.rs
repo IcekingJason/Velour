@@ -94,6 +94,8 @@ impl Engine {
 pub enum Island {
     Status,
     Pill,
+    /// The search box on the bar: opens the Search panel.
+    Search,
     Apps,
     Memory,
     Cpu,
@@ -111,6 +113,7 @@ impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
+        Island::Search,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -123,9 +126,9 @@ impl Island {
         Island::Tray,
         Island::ShowDesktop,
     ];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// The pill, the search box and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Search | Island::Apps | Island::Status)
     }
 }
 
@@ -399,7 +402,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Search, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -515,6 +518,11 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // Settings from before the search box have no place for it: it goes right after the pill, before the apps.
+        if !self.bar.order.contains(&Island::Search) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len() / 2, |p| p + 1);
+            self.bar.order.insert(at, Island::Search);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -580,6 +588,20 @@ mod tests {
         assert_eq!(Config::parse(&text).bar.start_pins, c.bar.start_pins);
         assert_eq!(Config::parse("[uapi]\nkey = \"k\"\n").uapi.key, "k");
         assert!(Config::default().search.suggest && Config::default().search.everything);
+    }
+
+    #[test]
+    fn the_search_box_is_always_on_the_bar_after_the_pill() {
+        let c = Config::default();
+        let order = &c.bar.order;
+        assert_eq!(order.iter().position(|i| *i == Island::Search), order.iter().position(|i| *i == Island::Pill).map(|p| p + 1));
+        assert!(Island::Search.fixed());
+        // Settings written before it existed get it next to the pill, once.
+        let old = Config::parse("[bar]\norder = [\"cpu\", \"pill\", \"apps\", \"status\"]");
+        assert_eq!(old.bar.order, [Island::Cpu, Island::Pill, Island::Search, Island::Apps, Island::Status]);
+        let again = Config::parse(&toml::to_string_pretty(&old).unwrap());
+        assert_eq!(again.bar.order.iter().filter(|i| **i == Island::Search).count(), 1);
+        assert_eq!(Config::parse("[bar]\norder = [\"pill\"]").bar.order, [Island::Status, Island::Pill, Island::Search, Island::Apps]);
     }
 
     #[test]

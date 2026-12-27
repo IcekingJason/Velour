@@ -26,6 +26,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Search on its own: the box, the results and the card next to them. Grows out of the search box on the bar.
+    Search,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -213,6 +215,8 @@ pub enum Act {
     Submit(Field),
     Slide(Slide),
     Result(usize),
+    /// Put this example into the search box and search for it.
+    SearchExample(String),
     /// Run this command in PowerShell and show what it prints.
     Shell(String),
     /// A tile of the quick-launch grid was clicked: open what it stands for.

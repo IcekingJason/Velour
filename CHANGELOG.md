@@ -7,6 +7,9 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
+- Search is a panel of its own. A small Search box sits on the bar between the pill and the apps; a click grows the
+  panel out of it. Win+S opens it, and so does the box at the top of Start or simply typing while Start is open. The
+  empty panel shows a few things to try, one click each. Start itself stays the grid of tiles, recent files and apps.
 - The quick-launch grid in Start holds apps, sites, files and web pages side by side. Drag a tile to move it, choose one
   with the arrow keys and move it with Alt+← / Alt+→, give it a trigger alias (`@rs`) in its right-click menu, and pin
   files, sites and addresses straight from a search row. Typing an alias brings its tile first.

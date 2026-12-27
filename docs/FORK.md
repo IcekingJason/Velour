@@ -15,6 +15,34 @@ over, rebuilt natively.
 
 ## What is new
 
+### Search on its own, and a search box on the bar
+
+Search is a panel of its own now; Start is the grid (tiles, recent files, all apps) and no longer turns into a list of
+results when something is typed.
+
+- **On the bar** there is a small **Search** island (`Island::Search`, always there, right after the pill; settings from
+  before it existed get it there on the next start): a magnifier and the word *Search*. A click opens the Search panel.
+  With *Floating panels* off, the box itself grows into the panel; with it on, the panel opens above the box.
+- **It opens from** the box, **Win+S**, the box at the top of Start, or by typing anything while Start is open (the
+  first letter moves over to Search). Win still opens Start.
+- **The empty panel** shows five things to try — `gh`, `10 km to mi`, `> Get-Date`, `:rust`, `一言` — each a click
+  away from filling the box, and the line about the signs. Typing goes straight to results, the preview card, files
+  from Everything, Bing suggestions after `:`, page titles for addresses and module triggers (`一言`), as before.
+- Keyboard: ↑ ↓ choose, Enter opens, Ctrl+Enter runs as administrator, Esc clears the box (a second Esc closes).
+
+Where search lives, if you want to change it:
+
+| File | What it does |
+| --- | --- |
+| `crates/core/src/search.rs` | Scoring of names (`score`), web shortcuts, `as_url`, the signs `+`, `:`, `>` |
+| `crates/core/src/calc.rs`, `units.rs`, `sites.rs`, `page.rs` | Sums, unit conversion, the site shelf, page/Bing parsing |
+| `crates/shell/src/search.rs` | Turns all of that into the rows of results (`results`, `suggestion_hits`, `file_hit`, pins) |
+| `crates/shell/src/views/search.rs` | The Search panel: box, examples, results, preview card |
+| `crates/shell/src/views/start.rs` | Start: grid, recent files, all apps, the box that opens Search |
+| `crates/shell/src/views/bar.rs` | The Search island on the bar |
+| `crates/shell/src/input.rs`, `jobs.rs`, `app.rs` | Typing and keys, delayed jobs (files, suggestions, preview), state handling |
+| `crates/platform/src/everything.rs`, `files.rs`, `web.rs`, `uapi.rs` | Everything and the Windows index, HTTP, uAPI |
+
 ### Quick-launch grid in Start
 
 - Tiles are no longer only apps. A tile is an **app**, a **site** from the shelf, a **file or folder**, or any **web
@@ -127,9 +155,9 @@ target\fast\smooth.exe --try
 
 Views made up for the new pieces (`--render <view> out.png [light] [de]`):
 
-`tiles`, `tiles-edit`, `menu-tile`, `search-tiles`, `search-sites`, `search-convert`, `search-files`,
+`tiles`, `tiles-edit`, `menu-tile`, `search-empty`, `search-tiles`, `search-sites`, `search-convert`, `search-files`,
 `search-suggest`, `search-shell`, `plugin-quote`, `plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`,
-`shell-running`, `shell-failed`.
+`shell-running`, `shell-failed`, and `bar` with the Search box on it.
 
 Probe the platform pieces without the interface:
 
@@ -143,7 +171,7 @@ cargo run -p smooth-platform --example probe -- ps Write-Output hello
 
 ## Size, memory and processor
 
-Release build: **4.20 MiB** (upstream v0.6.0: 3.95 MiB; +249 KiB for everything in this fork, no new dependencies).
+Release build: **4.20 MiB** (upstream v0.6.0: 3.95 MiB; +254 KiB for everything in this fork, no new dependencies).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

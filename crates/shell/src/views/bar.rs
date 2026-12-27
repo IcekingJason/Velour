@@ -102,6 +102,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Search => tr("Search apps, files and the web").into(),
         _ => String::new(),
     }
 }
@@ -140,6 +141,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        // The search box on the bar: a click grows the Search panel out of it (or opens it above, when panels float).
+        Island::Search => Some((tr("Search").into(), Act::Toggle(What::Search))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -363,6 +366,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
                 }
             }
+        }
+        Island::Search => {
+            // A small box on the bar: the magnifier and what it is for.
+            f.icon(g::SEARCH, 14.0, c.dim);
+            f.gap(7.0);
+            f.text(tr("Search"), 12.5, 400, c.dim);
         }
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
@@ -777,6 +786,16 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn the_search_box_opens_the_search_panel() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        // Toggle, so that a click on the box in floating mode closes the panel again.
+        assert!(matches!(whole(&st, Island::Search), Some((ref label, Act::Toggle(What::Search))) if label == "Search"));
+        assert_eq!(detail(&st, Island::Search), "Search apps, files and the web");
     }
 
     #[test]

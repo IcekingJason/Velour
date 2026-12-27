@@ -651,7 +651,7 @@ impl App {
             }
             Tick::Suggest => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.suggest && self.panel() == Some(&What::Start) {
+                if self.st.cfg.search.suggest && self.panel() == Some(&What::Search) {
                     if let Some(rest) = smooth_core::search::suggestions(&q).filter(|r| !r.is_empty()) {
                         jobs::suggest(&self.link, rest.to_string());
                     }
@@ -659,7 +659,7 @@ impl App {
             }
             Tick::Preview => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.panel() == Some(&What::Start) {
+                if self.panel() == Some(&What::Search) {
                     if let Some(url) = smooth_core::search::as_url(&q) {
                         jobs::preview(&self.link, q, url);
                     }
@@ -1136,7 +1136,7 @@ impl App {
                 let raw = st.draft(Field::Search).trim();
                 if smooth_core::search::suggestions(raw) == Some(q.as_str()) {
                     st.suggest = Some((q, list));
-                    if self.panel() == Some(&What::Start) {
+                    if self.panel() == Some(&What::Search) {
                         self.refresh_search();
                     }
                     self.dirty |= topic::SEARCH;
@@ -1471,7 +1471,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if self.panel() != Some(&What::Search) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1757,6 +1757,8 @@ impl App {
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
+            // Search floats above its own box on the bar, or grows out of it.
+            What::Search => Island::Search,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
@@ -1770,7 +1772,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        if self.game && matches!(what, What::Start | What::Switcher) {
+        if self.game && matches!(what, What::Start | What::Search | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
@@ -1822,8 +1824,18 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                // Start is the grid; nothing is typed there, but a look at the apps and the recent files keeps it fresh.
+                (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.tile_sel = None;
+                self.refresh_apps();
+                if self.st.cfg.search.recent {
+                    jobs::recent(&self.link);
+                }
+            }
+            What::Search => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.tile_sel = None;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {

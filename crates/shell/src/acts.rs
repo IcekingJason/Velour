@@ -307,6 +307,13 @@ impl App {
                     self.act(h.act, at);
                 }
             }
+            Act::SearchExample(text) => {
+                // An example on the empty Search panel: it goes into the box and is searched for at once.
+                self.st.drafts.insert(Field::Search, TextBox::new(&text));
+                self.set_field(Some(Field::Search));
+                self.edited(Field::Search);
+                self.dirty |= topic::EDIT | topic::SEARCH;
+            }
 
             Act::Session(s) => {
                 self.close(false);
@@ -529,7 +536,7 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        if matches!(self.panel(), Some(What::Start | What::Search)) {
             self.close(true);
         }
     }

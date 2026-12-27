@@ -123,7 +123,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "no");
-            What::Start
+            What::Search
+        }
+        "search-empty" => {
+            // The Search panel before anything is typed: the examples that lead into each mode.
+            st.drafts.insert(Field::Search, TextBox::default());
+            st.field = Some(Field::Search);
+            What::Search
         }
         "search-tiles" => {
             // A tile alias, a site, a conversion and the web row in one list.
@@ -132,19 +138,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.drafts.insert(Field::Search, TextBox::new("@rs"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "@rs");
-            What::Start
+            What::Search
         }
         "search-convert" => {
             st.drafts.insert(Field::Search, TextBox::new("10 km to mi"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "10 km to mi");
-            What::Start
+            What::Search
         }
         "search-sites" => {
             st.drafts.insert(Field::Search, TextBox::new("gh"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "gh");
-            What::Start
+            What::Search
         }
         "search-files" => {
             st.drafts.insert(Field::Search, TextBox::new("+report"));
@@ -153,20 +159,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 crate::search::file_hit(st, &os::files::Hit { name: "report-2026.docx".into(), path: r"C:\Users\me\Documents\report-2026.docx".into(), folder: false }),
                 crate::search::file_hit(st, &os::files::Hit { name: "reports".into(), path: r"C:\Users\me\Documents\reports".into(), folder: true }),
             ];
-            What::Start
+            What::Search
         }
         "search-suggest" => {
             st.suggest = Some(("rust".into(), vec!["rust".into(), "rust book".into(), "rustdesk".into(), "rust game".into()]));
             st.drafts.insert(Field::Search, TextBox::new(":rust"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, ":rust");
-            What::Start
+            What::Search
         }
         "search-shell" => {
             st.drafts.insert(Field::Search, TextBox::new("> Get-Date"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "> Get-Date");
-            What::Start
+            What::Search
         }
         "menu-tile" => {
             use smooth_core::config::{StartPin, Tile, TileKind};
@@ -614,7 +620,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Search, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];

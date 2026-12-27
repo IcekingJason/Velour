@@ -698,10 +698,23 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Search => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Plugin => Some(Field::Module),
             _ => None,
+        }
+    }
+    /// A key was pressed while no field had the caret. Start hands over to the Search panel; the others take their
+    /// own field (the clips list, a module's line).
+    fn take_typing(&mut self) {
+        if self.st.field.is_some() {
+            return;
+        }
+        if self.panel() == Some(&What::Start) {
+            let monitor = self.shown.panel.as_ref().map(|p| p.monitor);
+            self.open(What::Search, monitor, None);
+        } else {
+            self.set_field(self.home_field());
         }
     }
     fn composing(&self) -> bool {
@@ -779,9 +792,7 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
-        if self.st.field.is_none() {
-            self.set_field(self.home_field());
-        }
+        self.take_typing();
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
         match ime {
@@ -813,9 +824,7 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
-        if self.st.field.is_none() {
-            self.set_field(self.home_field());
-        }
+        self.take_typing();
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
@@ -828,7 +837,7 @@ impl App {
             Field::Search => {
                 let q = self.st.draft(f).trim().to_string();
                 // A module's trigger word opens it straight away: `一言`, `热榜 微博`.
-                if self.panel() == Some(&What::Start) {
+                if matches!(self.panel(), Some(What::Start | What::Search)) {
                     if let Some((plugin, rest)) = crate::plugins::trigger(&q) {
                         self.open_module(plugin, rest);
                         return;
@@ -870,7 +879,7 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Search) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -900,7 +909,7 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = self.st.results.len().min(crate::views::search::ROWS);
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
@@ -1168,7 +1177,7 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
-            Key::Search => toggle(self, What::Start, false),
+            Key::Search => toggle(self, What::Search, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
