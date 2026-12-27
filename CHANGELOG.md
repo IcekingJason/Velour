@@ -23,8 +23,18 @@ those who use Smooth: what they will notice, in plain words.
 - Plug-in modules on uAPI, drawn in one native panel with the same glass and springs: the first is 一言 (`一言`,
   `hitokoto`) — Enter copies the quote, refresh asks for another. No WebView anywhere.
 
+- Search finds what is kept in the app, too: **to-dos** (Enter ticks one off; the card opens the to-do list), the
+  **stash** of copied things (Enter pastes; the card copies, keeps, opens or deletes), **notifications** (Enter opens
+  what they came from; the card dismisses them) and the **switches of quick settings** by name — `wifi`, `bluetooth`,
+  `quiet`, `focus`, `sound`, `mute`, `dark`, `night light`… Enter flips a switch and the row says how it is now.
+
 ### Better
 
+- The Search panel was redrawn from the box down: a rounded field with an accent ring and a clear button, a coloured
+  pill that says which mode a sign picked (`+`, `:`, `>`), rows with a soft tile in the colour of their kind, a chip
+  naming the kind, the letters that matched lit up in that colour, and a preview card whose button says what Enter
+  will do (Open, Copy, Paste, Run, Turn off, Mark as done…). An empty panel offers six cards to try with one click.
+- Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.
 

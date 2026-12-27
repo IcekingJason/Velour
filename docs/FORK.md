@@ -25,10 +25,27 @@ results when something is typed.
   With *Floating panels* off, the box itself grows into the panel; with it on, the panel opens above the box.
 - **It opens from** the box, **Win+S**, the box at the top of Start, or by typing anything while Start is open (the
   first letter moves over to Search). Win still opens Start.
-- **The empty panel** shows five things to try — `gh`, `10 km to mi`, `> Get-Date`, `:rust`, `一言` — each a click
-  away from filling the box, and the line about the signs. Typing goes straight to results, the preview card, files
-  from Everything, Bing suggestions after `:`, page titles for addresses and module triggers (`一言`), as before.
-- Keyboard: ↑ ↓ choose, Enter opens, Ctrl+Enter runs as administrator, Esc clears the box (a second Esc closes).
+- **The panel itself** is drawn with the same care as the rest of the fork's work: a rounded search field with an
+  accent ring and a clear button; when a sign picks a mode (`+`, `:`, `>`), a small coloured pill says which one and
+  what serves it (Everything, the search engine, PowerShell); each row has a soft tile in the colour of its kind
+  (sky for sites, amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for
+  notifications), a chip naming the kind, and **the letters that matched lit up** in that colour. The card at the
+  right shows the chosen row large and its button says what Enter will do (Open, Copy, Paste, Run, Turn off, Switch,
+  Mark as done…). The footer shows the keys for what can be done now. An empty panel shows six cards to try — `gh`,
+  `10 km to mi`, `> Get-Date`, `:rust`, `wifi`, `一言` — each a click away from searching it.
+- **What search finds in the app**:
+  - **To-dos**: a few words of a task find it; Enter ticks it off (or puts the tick back) and the row follows at once;
+    the card also opens Home on its to-do tab.
+  - **The stash** (what was copied and kept): texts, links, colours, codes, files and pictures, found by the same
+    search the clipboard panel uses; Enter pastes it where you were, and the card offers only copy, keep/unpin, open
+    link, draw on a picture, show in folder and delete.
+  - **Notifications**: title, body and app are searched; Enter opens what the notification came from, the card's
+    Dismiss removes it and the list follows.
+  - **Controls**: the switches of quick settings by name — Wi-Fi, Bluetooth, Quiet (do not disturb), Focus, Sound/Mute,
+    Dark/Light theme, Night light — in English and Chinese words. Enter flips a switch without closing the panel and
+    the row says how it is now; Night light opens the page Windows keeps for it.
+- Keyboard: ↑ ↓ choose, Enter does what the card's button says, Ctrl+Enter runs an app as administrator, Esc clears
+  the box (a second Esc closes).
 
 Where search lives, if you want to change it:
 
@@ -36,7 +53,7 @@ Where search lives, if you want to change it:
 | --- | --- |
 | `crates/core/src/search.rs` | Scoring of names (`score`), web shortcuts, `as_url`, the signs `+`, `:`, `>` |
 | `crates/core/src/calc.rs`, `units.rs`, `sites.rs`, `page.rs` | Sums, unit conversion, the site shelf, page/Bing parsing |
-| `crates/shell/src/search.rs` | Turns all of that into the rows of results (`results`, `suggestion_hits`, `file_hit`, pins) |
+| `crates/shell/src/search.rs` | Turns all of that into the rows of results (`results`, `stash_hits`, `todo_hits`, `note_hits`, `control_hits`, `suggestion_hits`, `file_hit`, pins) |
 | `crates/shell/src/views/search.rs` | The Search panel: box, examples, results, preview card |
 | `crates/shell/src/views/start.rs` | Start: grid, recent files, all apps, the box that opens Search |
 | `crates/shell/src/views/bar.rs` | The Search island on the bar |
@@ -156,8 +173,9 @@ target\fast\smooth.exe --try
 Views made up for the new pieces (`--render <view> out.png [light] [de]`):
 
 `tiles`, `tiles-edit`, `menu-tile`, `search-empty`, `search-tiles`, `search-sites`, `search-convert`, `search-files`,
-`search-suggest`, `search-shell`, `plugin-quote`, `plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`,
-`shell-running`, `shell-failed`, and `bar` with the Search box on it.
+`search-suggest`, `search-shell`, `search-todos`, `search-notes`, `search-stash`, `search-controls`, `plugin-quote`,
+`plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`, `shell-running`, `shell-failed`, and `bar` with the
+Search box on it.
 
 Probe the platform pieces without the interface:
 
@@ -171,7 +189,7 @@ cargo run -p smooth-platform --example probe -- ps Write-Output hello
 
 ## Size, memory and processor
 
-Release build: **4.20 MiB** (upstream v0.6.0: 3.95 MiB; +254 KiB for everything in this fork, no new dependencies).
+Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +325 KiB for everything in this fork, no new dependencies).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

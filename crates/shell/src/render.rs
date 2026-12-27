@@ -84,6 +84,10 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    if name.starts_with("search") {
+        // Every Search view starts with the first row chosen, as it does after typing.
+        st.selected = 0;
+    }
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
@@ -172,6 +176,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.drafts.insert(Field::Search, TextBox::new("> Get-Date"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "> Get-Date");
+            What::Search
+        }
+        "search-todos" | "search-notes" | "search-stash" | "search-controls" => {
+            // The kept things and the switches, found by the same box.
+            let q = match name {
+                "search-todos" => "invoice",
+                "search-notes" => "design review",
+                "search-stash" => "north",
+                _ => "wifi",
+            };
+            if name == "search-controls" {
+                st.net.wifi = Some(true);
+                st.net.name = "Home-5G".into();
+                st.net.bluetooth = Some(false);
+            }
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, q);
+            st.selected = 0;
             What::Search
         }
         "menu-tile" => {

@@ -34,8 +34,28 @@ const PAGES: &[(&str, &str, char)] = &[
     ("About this PC", "ms-settings:about", g::INFO),
 ];
 
+/// The colour a kind of row leans to: its chip, the tile behind its sign, the letters that matched.
+fn tint_of(kind: &str) -> Tint {
+    let is = |s: &'static str| kind == tr(s);
+    if is("Site") || is("Settings") || is("Windows settings") || is("Control") {
+        Tint::Cool
+    } else if is("Convert") || is("Result") || is("PowerShell") {
+        Tint::Warm
+    } else if is("File") || is("Folder") || is("To do") {
+        Tint::Mint
+    } else if is("Suggestion") || is("Stash") {
+        Tint::Pink
+    } else if is("Notifications") {
+        Tint::Violet
+    } else if is("Web") {
+        Tint::Neutral
+    } else {
+        Tint::Accent
+    }
+}
+
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score, tint: tint_of(kind) }
 }
 
 /// Whether this tile is already on the quick-launch grid.
@@ -124,6 +144,191 @@ pub fn file_hit(st: &State, f: &smooth_platform::files::Hit) -> Hit {
     let tile = Tile { kind: TileKind::File, target: f.path.clone(), alias: String::new(), name: f.name.clone() };
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone())), pin_start(st, tile)];
     h
+}
+
+/// The score a row of something kept on this computer gets for a match `m`: below the strongest of the built-in
+/// rows (an exact app or site), so loose words from a to-do or a copied text never push them off the top.
+fn kept_score(m: i32) -> i32 {
+    300 + (m as f32 * 0.5) as i32
+}
+
+/// What was copied and kept (the stash), found by the same search the clipboard panel uses.
+fn stash_hits(st: &State, q: &str) -> Vec<Hit> {
+    use smooth_core::stash::{Sort, StashKind};
+    let mut v = vec![];
+    for (rank, id) in st.stash.find(q, Sort::All).into_iter().take(3).enumerate() {
+        let Some(item) = st.stash.get(id) else { continue };
+        let title = crate::views::clips::title(item);
+        let (what, glyph) = match &item.kind {
+            StashKind::Text(_) if item.link().is_some() => (tr("Web"), g::LINK),
+            StashKind::Text(_) if item.color().is_some() => ("", g::PICKER),
+            StashKind::Text(_) => (tr("Text"), g::TEXT),
+            StashKind::Code { .. } => (tr("Code"), g::KEY),
+            StashKind::Image(_) if item.shot() => (tr("Screenshot"), g::PICTURE),
+            StashKind::Image(_) => (tr("Picture"), g::PICTURE),
+            StashKind::Files(_) => (tr("File"), g::FILE),
+        };
+        let icon = match &item.kind {
+            StashKind::Text(_) if item.link().is_some() => IconRef::Glyph(glyph),
+            StashKind::Text(_) if item.color().is_some() => IconRef::Glyph(glyph),
+            StashKind::Text(_) => IconRef::Glyph(glyph),
+            StashKind::Code { .. } => IconRef::Glyph(glyph),
+            // Pictures and files show their own face; the clipboard panel loads the same previews.
+            StashKind::Image(p) => IconRef::File(format!("preview:{p}")),
+            StashKind::Files(f) => IconRef::File(f.first().cloned().unwrap_or_default()),
+        };
+        let sub = [what.to_string(), crate::views::clips::about(item)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        // A kept item climbs a little; within itself, a title that matches the words counts for more than a body hit.
+        let m = search::score(q, &title).unwrap_or(380);
+        let score = kept_score(m) + if item.pinned { 30 } else { 0 } - rank as i32 * 6;
+        let mut h = hit(&title, &sub, icon, tr("Stash"), Act::Paste(id), score);
+        let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(id))];
+        match &item.kind {
+            StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
+            StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
+            StashKind::Text(_) => more.extend(item.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+            StashKind::Code { .. } => {}
+        }
+        more.push(if item.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(id)) } else { (g::PIN, tr("Keep"), Act::StashPin(id)) });
+        more.push((g::DELETE, tr("Delete"), Act::StashDelete(id)));
+        h.more = more;
+        v.push(h);
+    }
+    v
+}
+
+/// The to-do list: typing a few words of a task finds it; Enter ticks it off (or puts the tick back).
+fn todo_hits(st: &State, q: &str) -> Vec<Hit> {
+    let today = st.today();
+    let mut v: Vec<Hit> = vec![];
+    for (i, t) in st.todos.iter().enumerate() {
+        let Some(m) = search::score(q, &t.text) else { continue };
+        let when = if t.day == today {
+            tr("Today").to_string()
+        } else if t.day == today.add(1) {
+            tr("Tomorrow").to_string()
+        } else {
+            smooth_core::i18n::long_date(t.day)
+        };
+        let sub = if t.done { format!("{} · {}", tr("Done"), when) } else { when };
+        let icon = IconRef::Glyph(if t.done { g::CHECK } else { g::TODO });
+        let mut h = hit(&t.text, &sub, icon, tr("To do"), Act::TodoDone(i), kept_score(m) - if t.done { 60 } else { 0 });
+        h.more = vec![(g::TODO, tr("Open to-do list"), Act::OpenHome(Tab::Todo))];
+        v.push(h);
+    }
+    v.sort_by_key(|h| std::cmp::Reverse(h.score));
+    v.truncate(4);
+    v
+}
+
+/// Notifications Windows is showing: Enter opens what they came from, the line next to it dismisses them.
+fn note_hits(st: &State, q: &str) -> Vec<Hit> {
+    let mut v = vec![];
+    for n in st.notes.iter().take(60) {
+        let hay = format!("{} {} {}", n.app, n.title, n.body);
+        let Some(m) = search::score(q, &hay) else { continue };
+        let sender = if n.app.trim().is_empty() { st.app_name(&st.sender(n)) } else { n.app.clone() };
+        let body: String = n.body.replace(['\n', '\r'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let body: String = body.chars().take(72).collect();
+        let (title, sub) = if n.title.trim().is_empty() {
+            (if body.is_empty() { sender.clone() } else { body.clone() }, sender)
+        } else if body.is_empty() {
+            (n.title.clone(), sender)
+        } else {
+            (n.title.clone(), format!("{sender} · {body}"))
+        };
+        let icon = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(st.sender(n)) };
+        let mut h = hit(&title, &sub, icon, tr("Notifications"), Act::NoteOpen(n.id), kept_score(m));
+        h.more = vec![(g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id))];
+        v.push(h);
+    }
+    v.sort_by_key(|h| std::cmp::Reverse(h.score));
+    v.truncate(3);
+    v
+}
+
+/// The switches of quick settings, as things one can type: `wifi`, `bluetooth`, `mute`, `dark`, `quiet`, `focus`…
+/// A click or Enter flips the switch and the row stays, saying how it is now; pages of Windows open and the panel
+/// makes way for them.
+fn control_hits(st: &State, q: &str) -> Vec<Hit> {
+    use smooth_core::config::Theme;
+    let on_off = |b: bool| if b { tr("On").to_string() } else { tr("Off").to_string() };
+    let mut rows: Vec<(char, String, String, Act, Vec<String>)> = vec![];
+    if let Some(on) = st.net.wifi {
+        let sub = if !on {
+            tr("Off").to_string()
+        } else if st.net.name.is_empty() {
+            tr("On").to_string()
+        } else {
+            st.net.name.clone()
+        };
+        let glyph = if on { super::views::bar::net_glyph(st) } else { g::WIFI[0] };
+        rows.push((glyph, "Wi-Fi".into(), sub, Act::Wifi(!on), vec!["wifi".into(), "wi-fi".into(), "wireless".into(), "wlan".into(), "无线".into(), "无线网络".into()]));
+    }
+    if let Some(on) = st.net.bluetooth {
+        let sub = match st.net.devices.iter().find(|d| d.connected) {
+            Some(d) if on => d.name.clone(),
+            _ => on_off(on),
+        };
+        rows.push((g::BLUETOOTH, "Bluetooth".into(), sub, Act::Bluetooth(!on), vec!["bluetooth".into(), "bt".into(), "蓝牙".into()]));
+    }
+    let quiet = st.cfg.alerts.do_not_disturb;
+    rows.push((
+        g::BELL,
+        tr("Quiet").to_string(),
+        on_off(quiet),
+        Act::Set(std::rc::Rc::new(|c: &mut smooth_core::config::Config| c.alerts.do_not_disturb ^= true)),
+        vec!["quiet".into(), "do not disturb".into(), "dnd".into(), "勿扰".into(), "请勿打扰".into()],
+    ));
+    let focus = st.timer.as_ref().filter(|t| t.focus);
+    let sub = match focus {
+        Some(t) => smooth_core::i18n::span(t.left().as_secs() as i64),
+        None => tr("Off").to_string(),
+    };
+    rows.push((g::FOCUS, tr("Focus").to_string(), sub, if focus.is_some() { Act::TimerStop } else { Act::Focus }, vec!["focus".into(), "专注".into(), "专注模式".into()]));
+    let muted = st.sound.muted;
+    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device).map(|d| d.name.clone()).unwrap_or_else(|| tr("No output").to_string());
+    let sub = if muted { format!("{} · {}", tr("Mute"), out) } else { out };
+    rows.push((
+        if muted { g::MUTE } else { g::SPEAKER },
+        tr("Sound").to_string(),
+        sub,
+        Act::Mute,
+        vec!["sound".into(), "mute".into(), "unmute".into(), "audio".into(), "volume".into(), "静音".into(), "声音".into(), "音量".into()],
+    ));
+    let dark = st.pal.dark;
+    let theme_title = if dark { tr("Dark").to_string() } else { tr("Light").to_string() };
+    rows.push((
+        g::BRUSH,
+        theme_title,
+        tr("Theme").to_string(),
+        Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.look.theme = if dark { Theme::Light } else { Theme::Dark })),
+        vec!["dark".into(), "light".into(), "theme".into(), "dark mode".into(), "light mode".into(), "深色".into(), "浅色".into(), "主题".into(), "深色模式".into(), "浅色模式".into()],
+    ));
+    rows.push((
+        g::NIGHT,
+        tr("Night light").to_string(),
+        tr("Open settings").to_string(),
+        Act::Url("ms-settings:nightlight".into()),
+        vec!["night light".into(), "nightlight".into(), "night mode".into(), "护眼".into(), "夜间".into(), "夜间模式".into()],
+    ));
+    let mut v = vec![];
+    for (glyph, title, sub, act, words) in rows {
+        // The name it shows and the words people type, in any language; the state line is not searched, it changes.
+        let mut best: Option<i32> = None;
+        for term in std::iter::once(&title).chain(words.iter()) {
+            if let Some(m) = search::score(q, term) {
+                best = Some(best.map_or(m, |b: i32| b.max(m)));
+            }
+        }
+        // Only a real word for it counts: `gh` is inside `light` and `night`, and that is not a switch for the lights.
+        let Some(m) = best.filter(|m| *m >= 500) else { continue };
+        let score = 150 + (m as f32 * 0.7) as i32;
+        v.push(hit(&title, &sub, IconRef::Glyph(glyph), tr("Control"), act, score));
+    }
+    v.sort_by_key(|h| std::cmp::Reverse(h.score));
+    v.truncate(3);
+    v
 }
 
 /// The rows of `:words`: what Bing thinks comes next, then the search itself.
@@ -234,7 +439,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        // A word in a page's name, its beginning, or initials; not two letters hidden inside `night`.
+        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)).filter(|s| *s >= 500) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
         }
     }
@@ -246,6 +452,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             }
         }
     }
+    // What is kept in the app itself: copied things, to-dos, notifications, and the switches of quick settings.
+    v.extend(stash_hits(st, q));
+    v.extend(todo_hits(st, q));
+    v.extend(note_hits(st, q));
+    v.extend(control_hits(st, q));
     // Sites from the shelf: `b站`, `gh`, `视频`, a typo away from one.
     let matched = sites::matches(q, 4);
     let url = search::as_url(q);
@@ -387,6 +598,64 @@ mod tests {
         let site = results(&st, "gh").into_iter().find(|h| h.kind == "Site").unwrap();
         assert!(site.more.iter().any(|m| matches!(&m.2, Act::TilePin(t) if t.kind == TileKind::Site && t.target == "https://github.com")));
     }
+    #[test]
+    fn the_kept_things_and_switches_are_found() {
+        use smooth_core::stash::StashKind;
+        use smooth_core::store::Todo;
+        let mut st = state();
+        st.todos.push(Todo { text: "Send the invoice".into(), done: false, day: st.today() });
+        st.todos.push(Todo { text: "Book the train".into(), done: true, day: st.today() });
+        st.notes.push(smooth_platform::notify::Note {
+            id: 7,
+            app: "Calendar".into(),
+            aumid: String::new(),
+            title: "Design review".into(),
+            body: "Starts in 15 minutes in the small room".into(),
+            at: 0,
+            face: None,
+            link: None,
+        });
+        st.stash.push(StashKind::Text("Meet at the north entrance, 13:00".into()), 0, None);
+        let sid = st.stash.items.last().unwrap().id;
+        st.net.wifi = Some(true);
+        st.net.name = "Home-5G".into();
+
+        // To-dos: Enter ticks them off; the card offers the list itself as well.
+        let todo = results(&st, "invoice");
+        assert_eq!((todo[0].title.as_str(), todo[0].kind, todo[0].score > 0), ("Send the invoice", "To do", true));
+        assert!(matches!(todo[0].act, Act::TodoDone(0)) && todo[0].more.iter().any(|m| matches!(m.2, Act::OpenHome(Tab::Todo))));
+        // A done to-do still is found, and sits below one that is not.
+        let booked = results(&st, "book the train");
+        assert!(booked.iter().any(|h| h.title == "Book the train" && matches!(h.act, Act::TodoDone(1))));
+
+        // Notifications: Enter opens what they came from; Dismiss is one line down.
+        let note = results(&st, "design review");
+        assert_eq!(note[0].title, "Design review");
+        assert_eq!(note[0].kind, tr("Notifications"));
+        assert!(matches!(note[0].act, Act::NoteOpen(7)) && note[0].more.iter().any(|m| matches!(m.2, Act::NoteDismiss(7))));
+
+        // The stash: found through its words, pasted or copied, kept or deleted from the card.
+        let stash = results(&st, "north");
+        assert!(stash.iter().any(|h| h.title.contains("north entrance") && h.kind == tr("Stash") && matches!(h.act, Act::Paste(id) if id == sid)));
+        let row = stash.iter().find(|h| h.kind == tr("Stash")).unwrap();
+        assert!(row.more.iter().any(|m| matches!(m.2, Act::StashCopy(id) if id == sid)));
+        assert!(row.more.iter().any(|m| matches!(m.2, Act::StashPin(id) if id == sid)));
+        assert!(row.more.iter().any(|m| matches!(m.2, Act::StashDelete(id) if id == sid)));
+
+        // Controls: `wifi` is the switch, and its action turns the Wi-Fi off while it is on.
+        let wifi = results(&st, "wifi");
+        assert_eq!((wifi[0].title.as_str(), wifi[0].kind, wifi[0].sub.as_str()), ("Wi-Fi", "Control", "Home-5G"));
+        assert!(matches!(wifi[0].act, Act::Wifi(false)));
+        // A word for another switch works too.
+        assert!(results(&st, "night").iter().any(|h| h.kind == "Control" && h.title == "Night light"));
+        // Two letters hidden inside `night` or `light` are not a switch, and not a settings page either.
+        let gh = results(&st, "gh");
+        assert_eq!(gh[0].title, "GitHub");
+        assert!(gh.iter().all(|h| h.kind != "Control" && h.kind != "Settings"), "{:?}", gh.iter().map(|h| (h.title.clone(), h.kind)).collect::<Vec<_>>());
+        // ... while `light` itself is.
+        assert!(results(&st, "light").iter().any(|h| h.title == "Night light" && h.kind == "Control"));
+    }
+
     #[test]
     fn an_app_can_be_found_and_removed() {
         let mut st = state();

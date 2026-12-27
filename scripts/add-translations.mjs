@@ -58,6 +58,23 @@ const NEW_TEXTS = [
     zhCn: '输入“10 km to mi”或“100 c to f”换算单位；输入“一言”获取一句话。',
     zhTw: '輸入「10 km to mi」或「100 c to f」換算單位；輸入「一言」取得一句話。',
   },
+  // Search panel polish and the kept things it searches (to-dos, stash, notifications, controls).
+  { en: 'Tomorrow', zhCn: '明天', zhTw: '明天' },
+  { en: 'Text', zhCn: '文本', zhTw: '文字' },
+  { en: 'Turn on', zhCn: '开启', zhTw: '開啟' },
+  { en: 'Turn off', zhCn: '关闭', zhTw: '關閉' },
+  { en: 'Switch', zhCn: '切换', zhTw: '切換' },
+  { en: 'Stop', zhCn: '停止', zhTw: '停止' },
+  { en: 'Mark as done', zhCn: '标记为已完成', zhTw: '標記為已完成' },
+  { en: 'Mark as not done', zhCn: '标记为未完成', zhTw: '標記為未完成' },
+  { en: 'Control', zhCn: '控制项', zhTw: '控制項' },
+  { en: 'Files only', zhCn: '仅文件', zhTw: '僅檔案' },
+  { en: 'Open to-do list', zhCn: '打开待办列表', zhTw: '開啟待辦清單' },
+  {
+    en: 'Also finds to-dos, copied things, notifications and controls.',
+    zhCn: '也能搜索待办、暂存内容、通知和控制项。',
+    zhTw: '也能搜尋待辦、暫存內容、通知與控制項。',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

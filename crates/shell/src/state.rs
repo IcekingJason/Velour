@@ -191,6 +191,8 @@ pub enum Act {
     TimerPause,
     TimerStop,
     Tab(Tab),
+    /// Open the home panel on this tab (to-dos, clipboard, notifications).
+    OpenHome(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -272,6 +274,20 @@ pub enum IconRef {
     File(String),
 }
 
+/// What colour a kind of result leans to in the list: its chip, its icon tile and the matched letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tint {
+    #[default]
+    Accent,
+    /// Plain grey, for the web search row.
+    Neutral,
+    Cool,
+    Warm,
+    Pink,
+    Mint,
+    Violet,
+}
+
 #[derive(Clone)]
 pub struct Hit {
     pub title: String,
@@ -282,6 +298,7 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+    pub tint: Tint,
 }
 
 #[derive(Clone, Debug)]

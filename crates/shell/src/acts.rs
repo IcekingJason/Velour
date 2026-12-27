@@ -215,12 +215,19 @@ impl App {
                 self.st.timer = None;
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
 
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
+            }
+            Act::OpenHome(t) => {
+                self.st.tab = t;
+                self.open(What::Home, Some(at.monitor), None);
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
@@ -245,6 +252,10 @@ impl App {
                     t.done ^= true;
                 }
                 self.todos_changed();
+                // The same to-do is a row of the search list: it has to say "done" there too.
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::TodoDelete(i) => {
                 if i < self.st.todos.len() {
@@ -270,12 +281,20 @@ impl App {
                     _ => {}
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteDismiss(id) => {
+                self.dismiss(id);
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -334,12 +353,19 @@ impl App {
                     self.after(Tick::Rescan, 0);
                 }
                 self.dirty |= topic::NET;
+                // A switch flipped from the Search list: that row says how it is now.
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::Connect(ssid, ask) => {
                 if ask {
@@ -369,6 +395,9 @@ impl App {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
@@ -433,7 +462,13 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::Set(f) => {
+                self.set(|c| f(c));
+                // A quiet switch or the theme, flipped from the Search list: the row follows.
+                if self.refresh_search() {
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());

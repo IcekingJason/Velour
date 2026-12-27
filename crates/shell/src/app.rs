@@ -1470,16 +1470,19 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
-    fn refresh_search(&mut self) {
+    /// Searches the same words again (after a to-do was ticked, a note dismissed, apps changed).
+    /// `true` when the Search panel was showing a list that has just been rebuilt.
+    pub(crate) fn refresh_search(&mut self) -> bool {
         if self.panel() != Some(&What::Search) {
-            return;
+            return false;
         }
         let q = self.st.draft(Field::Search).to_string();
         if q.trim().is_empty() {
-            return;
+            return false;
         }
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
         self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        true
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
