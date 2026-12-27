@@ -347,6 +347,59 @@ pub fn long_date(d: crate::date::Date) -> String {
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
 
+/// A date written in the pattern the user set in Appearance. The tokens are the usual ones of a custom date format:
+/// `yyyy` and `yy` (year), `MMMM` and `MMM` (month name, and its first three letters), `MM` and `M` (month number),
+/// `dddd` and `ddd` (weekday name and its short form), `dd` and `d` (day). `'…'` keeps its text as written, `''` is a
+/// quote, and `\` takes the next character as it is. Names follow the interface language. Everything else is copied.
+pub fn format_date(d: crate::date::Date, pattern: &str) -> String {
+    const TOKENS: [&str; 10] = ["yyyy", "yy", "MMMM", "MMM", "MM", "M", "dddd", "ddd", "dd", "d"];
+    let mut out = String::new();
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            i += 1;
+            if i < chars.len() && chars[i] == '\'' {
+                out.push('\'');
+                i += 1;
+                continue;
+            }
+            while i < chars.len() && chars[i] != '\'' {
+                out.push(chars[i]);
+                i += 1;
+            }
+            i += usize::from(i < chars.len());
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() {
+            out.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        let rest: String = chars[i..].iter().take(4).collect();
+        let Some(token) = TOKENS.iter().find(|t| rest.starts_with(**t)) else {
+            out.push(c);
+            i += 1;
+            continue;
+        };
+        match *token {
+            "yyyy" => out.push_str(&format!("{:04}", d.y)),
+            "yy" => out.push_str(&format!("{:02}", d.y.rem_euclid(100))),
+            "MMMM" => out.push_str(month(d.m)),
+            "MMM" => out.extend(month(d.m).chars().take(3)),
+            "MM" => out.push_str(&format!("{:02}", d.m)),
+            "M" => out.push_str(&d.m.to_string()),
+            "dddd" => out.push_str(weekday(d.weekday())),
+            "ddd" => out.push_str(weekday_short(d.weekday())),
+            "dd" => out.push_str(&format!("{:02}", d.d)),
+            _ => out.push_str(&d.d.to_string()),
+        }
+        i += token.chars().count();
+    }
+    out
+}
+
 pub fn span(secs: i64) -> String {
     duration_units(crate::date::span(secs))
 }
@@ -412,6 +465,32 @@ mod tests {
 
         set_language("klingon");
         assert_eq!(language_code(), "en");
+    }
+    #[test]
+    fn custom_date_patterns_write_dates_in_any_order() {
+        let _g = alone();
+        set_language("en");
+        let d = crate::date::Date::new(2026, 5, 4); // a Monday
+        assert_eq!(format_date(d, "yyyy-MM-dd"), "2026-05-04");
+        assert_eq!(format_date(d, "d/M/yy"), "4/5/26");
+        assert_eq!(format_date(d, "ddd, MMM d"), "Mon, May 4");
+        assert_eq!(format_date(d, "dddd MMMM dd"), "Monday May 04");
+        // Literal text: anything that is not a token, quoted text, and a backslash escape.
+        assert_eq!(format_date(d, "'Day' d 'of' MMMM"), "Day 4 of May");
+        assert_eq!(format_date(d, "yyyy年M月d日"), "2026年5月4日");
+        assert_eq!(format_date(d, "at d\\d"), "at 4d");
+        assert_eq!(format_date(d, "''d''"), "'4'");
+        assert_eq!(format_date(d, ""), "");
+        // Zero padding and year edges.
+        assert_eq!(format_date(crate::date::Date::new(2026, 1, 9), "yyyy-MM-dd"), "2026-01-09");
+        assert_eq!(format_date(crate::date::Date::new(2005, 12, 24), "dddd, d MMMM yyyy"), "Saturday, 24 December 2005");
+        // Names come from the interface language, the month by itself in its nominative form.
+        set_language("pl");
+        assert_eq!(format_date(crate::date::Date::new(2026, 12, 24), "dddd, d MMMM yyyy"), "czwartek, 24 Grudzień 2026");
+        assert_eq!(format_date(d, "ddd d MMM"), "pon. 4 Maj");
+        set_language("zh-cn");
+        assert_eq!(format_date(crate::date::Date::new(2026, 12, 24), "yyyy年M月d日 dddd"), "2026年12月24日 星期四");
+        set_language("en");
     }
     #[test]
     fn the_system_language_and_the_choice() {

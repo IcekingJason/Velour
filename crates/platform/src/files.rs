@@ -1,4 +1,5 @@
 //! Finding files through the index Windows already keeps. Nothing is indexed here.
+use crate::indexer::{FileIndexer, Outcome};
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
@@ -8,6 +9,62 @@ pub struct Hit {
     pub name: String,
     pub path: String,
     pub folder: bool,
+}
+
+/// What programs keep to themselves, and the system: no use in a list of files somebody typed a few letters for.
+pub(crate) fn excluded(path: &str) -> bool {
+    let l = path.to_lowercase().replace('/', "\\");
+    const PREFIXES: [&str; 4] = [r"c:\windows\", r"c:\windows.old\", r"c:\program files\windowsapps\", r"c:\programdata\microsoft\windows\"];
+    const PARTS: [&str; 3] = [r"\appdata\", r"\$recycle.bin\", r"\system volume information\"];
+    PREFIXES.iter().any(|p| l.starts_with(p)) || PARTS.iter().any(|p| l.contains(p))
+}
+
+pub(crate) fn base_name(path: &str) -> String {
+    path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+}
+
+/// The built-in indexer: Windows Search. First the user's own folder, then the other fixed disks for those who
+/// let Windows index more, so the first rows can show before the disks have answered.
+pub struct Windows;
+
+impl FileIndexer for Windows {
+    fn id(&self) -> &'static str {
+        "windows"
+    }
+    fn name(&self) -> &'static str {
+        "Windows Search"
+    }
+    fn available(&self) -> bool {
+        true
+    }
+    fn search(&self, query: &str, max: usize) -> Outcome {
+        let mut hits = search(query, max).unwrap_or_default();
+        if hits.len() < max {
+            hits.extend(elsewhere(query, max - hits.len()));
+        }
+        if hits.is_empty() {
+            Outcome::None
+        } else {
+            Outcome::Hits(hits)
+        }
+    }
+    fn stream(&self, query: &str, max: usize, emit: &mut dyn FnMut(Vec<Hit>)) -> Outcome {
+        let mut hits = search(query, max).unwrap_or_default();
+        // What the user's own folder has, at once; the other disks may take a moment longer.
+        emit(hits.clone());
+        if hits.len() < max {
+            let more = elsewhere(query, max - hits.len());
+            if !more.is_empty() {
+                hits.extend(more);
+                emit(hits.clone());
+            }
+        }
+        if hits.is_empty() {
+            Outcome::None
+        } else {
+            Outcome::Hits(hits)
+        }
+    }
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.

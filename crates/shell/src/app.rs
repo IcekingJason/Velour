@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, indexer, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -253,7 +253,11 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let mut cfg = Config::load(&file("config.toml"));
+        // An indexer from a newer version, or a misspelt one, falls back to the Windows index.
+        if indexer::get(&cfg.search.indexer).is_none() {
+            cfg.search.indexer = indexer::DEFAULT_ID.into();
+        }
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -646,7 +650,8 @@ impl App {
                 };
                 let on = only || self.st.cfg.search.files;
                 if on && !q.is_empty() && (only || q.chars().count() >= 2) {
-                    jobs::files(&self.link, q, only, self.st.cfg.search.everything);
+                    let indexer = self.st.cfg.search.indexer.clone();
+                    jobs::files(&self.link, q, only, indexer);
                 }
             }
             Tick::Suggest => {
@@ -1251,13 +1256,21 @@ impl App {
                     self.agents(now);
                 }
             }
-            Msg::Wallpaper(small, accent, blurred) => {
+            Msg::Wallpaper(small, accent, monet, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
+                // A grey wallpaper has no colours of its own: Monet falls back to the automatic colour and a quiet
+                // six-colour ring around its hue, so an older wallpaper's palette never lingers.
+                let (monet, palette) = monet.map_or_else(
+                    || (accent, std::array::from_fn(|i| smooth_core::color::readable(Color::from_hsl(accent.hsl().0 + i as f32 * 60.0 + 30.0, 0.32, 0.66)))),
+                    |m| (m.accent, m.palette),
+                );
                 let glass = !self.walls.is_empty();
-                if accent != st.accent || glass {
+                if accent != st.accent || monet != st.monet || palette != st.monet_palette || glass {
                     st.accent = accent;
+                    st.monet = monet;
+                    st.monet_palette = palette;
                     self.look();
                     self.restyle();
                 }
@@ -1289,6 +1302,7 @@ impl App {
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+            "monet" => Some(self.st.monet),
             c => Color::parse(c),
         };
         let accent = accent.unwrap_or(self.st.accent);
@@ -1883,7 +1897,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::DateFormat, &c.look.date_format), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();

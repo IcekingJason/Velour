@@ -3,7 +3,9 @@
 //! The DLL is asked over Everything's own message channel and answers in UTF-16, so nothing is lost on the way.
 //! `es.exe` writes UTF-8 to a file, which also keeps the code page out of it. When neither answers, the caller
 //! falls back to the index Windows keeps.
-use crate::files::Hit;
+use crate::files::{base_name, excluded, Hit};
+use crate::indexer::FileIndexer;
+pub use crate::indexer::Outcome;
 use crate::web::decode_text;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -15,15 +17,23 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-/// What came of asking Everything.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Outcome {
-    /// Everything answered, and found these.
-    Hits(Vec<Hit>),
-    /// Everything answered, and there is nothing. No need to ask the Windows index.
-    None,
-    /// Not installed, not running, or too slow to answer.
-    Unavailable,
+/// The indexer that asks Everything (voidtools): its DLL first, its `es.exe` second.
+pub struct Everything;
+
+impl FileIndexer for Everything {
+    fn id(&self) -> &'static str {
+        "everything"
+    }
+    fn name(&self) -> &'static str {
+        "Everything"
+    }
+    /// Loaded or installed when the DLL or `es.exe` is there. Whether it is running is only known by asking.
+    fn available(&self) -> bool {
+        api().is_some() || find_es().is_some()
+    }
+    fn search(&self, query: &str, max: usize) -> Outcome {
+        search(query, max, false)
+    }
 }
 
 const REQUEST_FULL_PATH_AND_FILE_NAME: u32 = 0x0000_0004;
@@ -152,18 +162,6 @@ fn sdk(query: &str, max: usize, include_hidden: bool) -> Outcome {
             Outcome::Hits(hits)
         }
     }
-}
-
-/// What programs keep to themselves, and the system: no use in a list of files somebody typed a few letters for.
-fn excluded(path: &str) -> bool {
-    let l = path.to_lowercase().replace('/', "\\");
-    const PREFIXES: [&str; 4] = [r"c:\windows\", r"c:\windows.old\", r"c:\program files\windowsapps\", r"c:\programdata\microsoft\windows\"];
-    const PARTS: [&str; 3] = [r"\appdata\", r"\$recycle.bin\", r"\system volume information\"];
-    PREFIXES.iter().any(|p| l.starts_with(p)) || PARTS.iter().any(|p| l.contains(p))
-}
-
-fn base_name(path: &str) -> String {
-    path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(path).to_string()
 }
 
 fn find_es() -> Option<PathBuf> {

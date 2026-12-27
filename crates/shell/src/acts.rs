@@ -335,6 +335,13 @@ impl App {
                 self.edited(Field::Search);
                 self.dirty |= topic::EDIT | topic::SEARCH;
             }
+            Act::ClipsSearchClear => {
+                // The clear button of the clipboard list's search field: empty it and show the whole list again.
+                self.st.drafts.insert(Field::Clips, TextBox::default());
+                self.set_field(Some(Field::Clips));
+                self.edited(Field::Clips);
+                self.dirty |= topic::EDIT | topic::VIEW;
+            }
 
             Act::Session(s) => {
                 self.close(false);
@@ -701,7 +708,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::DateFormat | Field::Github => self.set_field(None),
             Field::TileAlias => {
                 // An alias is a short word without the `@`; another tile with the same alias leaves it.
                 let alias: String = crate::views::start::tidy_alias(&text).chars().take(16).collect();
@@ -727,6 +734,29 @@ impl App {
                 // Enter in a module's line asks it again with the new words.
                 self.module_fetch();
             }
+            Field::EngineKey | Field::EngineName | Field::EngineUrl => {
+                // Enter in any of the three lines adds the engine, when the keyword and the address are there.
+                let (key, name, url) = (self.st.draft(Field::EngineKey).trim().to_string(), self.st.draft(Field::EngineName).trim().to_string(), self.st.draft(Field::EngineUrl).trim().to_string());
+                if key.is_empty() && url.is_empty() {
+                    return;
+                }
+                match smooth_core::search::WebEngine::build(&key, &name, &url) {
+                    Ok(engine) => {
+                        if self.st.cfg.search.engines.iter().any(|e| e.keyword.to_lowercase() == engine.keyword.to_lowercase()) {
+                            self.say(tr("That keyword is already in use"), &engine.keyword);
+                        } else {
+                            for f in [Field::EngineKey, Field::EngineName, Field::EngineUrl] {
+                                self.st.drafts.insert(f, TextBox::default());
+                            }
+                            self.set_field(None);
+                            self.set(|c| c.search.engines.push(engine));
+                            self.dirty |= topic::EDIT | topic::VIEW;
+                        }
+                    }
+                    Err(smooth_core::search::EngineError::Keyword) => self.say(tr("The keyword must be one word and cannot start with a sign like + or :"), &key),
+                    Err(smooth_core::search::EngineError::Address) => self.say(tr("The address must start with http:// or https://"), &url),
+                }
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -736,6 +766,7 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::DateFormat => self.set(|c| c.look.date_format = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

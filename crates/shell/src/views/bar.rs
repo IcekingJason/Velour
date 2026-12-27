@@ -313,9 +313,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            // The date follows the pattern chosen under Appearance, or the language when none is set.
+            let written = st.date_pattern(day);
+            let full = written.clone().unwrap_or_else(|| smooth_core::i18n::long_date(day));
+            let short = written.unwrap_or_else(|| format!("{} {}", weekday_short(day.weekday()), day.d));
+            let now = full + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&short, 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });

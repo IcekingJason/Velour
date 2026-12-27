@@ -223,6 +223,51 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+fn opencode_go_plan(windows: Vec<Window>, seen: i64) -> Option<Plan> {
+    (!windows.is_empty()).then(|| Plan { id: "opencode-go".into(), name: "OpenCode Go".into(), maker: "OpenCode".into(), windows, seen, spare: 0 })
+}
+
+/// What <https://opencode.ai/zen/go/v1/usage> answers for an OpenCode Go key: a rolling five-hour limit,
+/// a weekly one and the monthly allowance. `rate-limited` counts as all of it used, whatever `percent` says.
+pub fn opencode_go(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let usage = v.get("usage")?;
+    let win = |key: &str, length: i64| {
+        let w = usage.get(key)?;
+        let mut used = num(w, &["percent"])?.clamp(0.0, 100.0) as f32;
+        if w.get("status").and_then(Value::as_str) == Some("rate-limited") {
+            used = 100.0;
+        }
+        Some(Window { label: String::new(), used, resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0), length })
+    };
+    let windows: Vec<_> = [win("rolling", 5 * 3600), win("weekly", 7 * DAY), win("monthly", 30 * DAY)].into_iter().flatten().collect();
+    opencode_go_plan(windows, seen)
+}
+
+/// The Console's answer for a browser sign-in instead of a key (`/api/go/status`). Its meters are in
+/// millionths of a cent; when a meter has no reset time of its own, the subscription's end counts.
+pub fn opencode_go_console(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let access = v.get("access")?;
+    let meters = access.get("meters")?;
+    let ends = access.get("endsAt");
+    let win = |key: &str, length: i64| {
+        let m = meters.get(key)?;
+        let (used, limit) = (num(m, &["usedMicroCents"])?.max(0.0), num(m, &["limitMicroCents"])?.max(0.0));
+        let share = if limit > 0.0 {
+            used / limit * 100.0
+        } else if used > 0.0 {
+            100.0
+        } else {
+            0.0
+        };
+        let resets_at = m.get("resetsAt").and_then(moment).or_else(|| ends.and_then(moment)).unwrap_or(0);
+        Some(Window { label: String::new(), used: share.clamp(0.0, 100.0) as f32, resets_at, length })
+    };
+    let windows: Vec<_> = [win("fiveHour", 5 * 3600), win("week", 7 * DAY), win("month", 30 * DAY)].into_iter().flatten().collect();
+    opencode_go_plan(windows, seen)
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -382,6 +427,36 @@ mod tests {
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
         {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#;
+    #[test]
+    fn reads_opencode_go() {
+        let json = r#"{"usage":{"rolling":{"status":"ok","percent":19,"resetsAt":"2026-12-27T09:17:46.000Z"},"weekly":{"status":"ok","percent":43,"resetsAt":"2026-12-28T00:00:00.000Z"},"monthly":{"status":"rate-limited","percent":4,"resetsAt":"2027-01-26T13:57:59.000Z"}}}"#;
+        let p = opencode_go(json, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("opencode-go", "OpenCode Go", "OpenCode", 100));
+        assert_eq!(p.windows.iter().map(|w| w.used).collect::<Vec<_>>(), [19.0, 43.0, 100.0], "rate-limited counts as used up");
+        assert_eq!(p.windows.iter().map(|w| w.length).collect::<Vec<_>>(), [5 * 3600, 7 * DAY, 30 * DAY]);
+        assert_eq!(p.windows[0].resets_at, Date::new(2026, 12, 27).days() * DAY + 9 * 3600 + 17 * 60 + 46);
+        assert_eq!((p.main(Number::Fullest, 100).unwrap().used, p.main(Number::Session, 100).unwrap().used, p.main(Number::Week, 100).unwrap().used), (100.0, 19.0, 43.0));
+        assert!(Ai::default().opencode_go, "on unless switched off");
+        for bad in ["", "{}", r#"{"usage":{}}"#, r#"{"usage":{"rolling":{"percent":"x"}}}"#] {
+            assert_eq!(opencode_go(bad, 0), None, "{bad}");
+        }
+        let partial = opencode_go(r#"{"usage":{"rolling":{"status":"ok","percent":150,"resetsAt":"1970-01-01T00:00:10Z"}}}"#, 1).unwrap();
+        assert_eq!(partial.windows, [win(100.0, 10, 18000)]);
+    }
+    #[test]
+    fn reads_the_opencode_go_console() {
+        let json = r#"{"access":{"startsAt":"2026-12-01T00:00:00.000Z","endsAt":"2027-01-01T00:00:00.000Z","meters":{"fiveHour":{"limitMicroCents":120000000,"usedMicroCents":30000000,"resetsAt":"2026-12-27T10:00:00.000Z"},"week":{"limitMicroCents":300000000,"usedMicroCents":150000000},"month":{"limitMicroCents":600000000,"usedMicroCents":"600000000"}}}}"#;
+        let p = opencode_go_console(json, 7).unwrap();
+        assert_eq!((p.id.as_str(), p.seen), ("opencode-go", 7));
+        assert_eq!(p.windows.iter().map(|w| w.used).collect::<Vec<_>>(), [25.0, 50.0, 100.0]);
+        assert_eq!(p.windows[0].resets_at, Date::new(2026, 12, 27).days() * DAY + 10 * 3600);
+        let end = Date::new(2027, 1, 1).days() * DAY;
+        assert_eq!((p.windows[1].resets_at, p.windows[2].resets_at), (end, end), "no reset time of its own: the plan's end");
+        assert_eq!(opencode_go_console(r#"{"access":{"meters":{}}}"#, 0), None);
+        assert_eq!(opencode_go_console(r#"{}"#, 0), None);
+        let zero = r#"{"access":{"meters":{"fiveHour":{"limitMicroCents":0,"usedMicroCents":1},"week":{"limitMicroCents":0,"usedMicroCents":0}}}}"#;
+        assert_eq!(opencode_go_console(zero, 0).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>(), [100.0, 0.0]);
+    }
     #[test]
     fn reads_t3_code() {
         let p = t3(T3).unwrap();

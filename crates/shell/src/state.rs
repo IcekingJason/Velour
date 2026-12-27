@@ -123,6 +123,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// The pattern dates are written in, under Appearance.
+    DateFormat,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -130,6 +132,10 @@ pub enum Field {
     Module,
     /// The alias of a quick-launch tile, while it is being written.
     TileAlias,
+    /// A web engine of the user's own, while it is being added: its keyword, its name and its address format.
+    EngineKey,
+    EngineName,
+    EngineUrl,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +227,8 @@ pub enum Act {
     Result(usize),
     /// Put this example into the search box and search for it.
     SearchExample(String),
+    /// Empty the search box of the clipboard list.
+    ClipsSearchClear,
     /// Run this command in PowerShell and show what it prints.
     Shell(String),
     /// A tile of the quick-launch grid was clicked: open what it stands for.
@@ -416,6 +424,9 @@ pub struct State {
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
+    /// Monet's blend of the wallpaper's six colour families, and the six colours themselves.
+    pub monet: Color,
+    pub monet_palette: [Color; 6],
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
@@ -521,12 +532,15 @@ pub struct State {
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
+        let monet_palette: [Color; 6] = std::array::from_fn(|i| Color::from_hsl(210.0 + i as f32 * 60.0, 0.35, 0.66));
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
             accent,
+            monet: accent,
+            monet_palette,
             now,
             user: String::new(),
             apps: vec![],
@@ -621,6 +635,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// The date in the pattern set under Appearance, or `None` when it follows the interface language.
+    pub fn date_pattern(&self, day: Date) -> Option<String> {
+        (!self.cfg.look.date_format.is_empty()).then(|| smooth_core::i18n::format_date(day, &self.cfg.look.date_format))
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

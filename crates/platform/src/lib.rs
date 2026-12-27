@@ -4,15 +4,18 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
+pub mod arke;
 pub mod audio;
 pub mod clipboard;
 pub mod everything;
 pub mod files;
 pub mod image;
+pub mod indexer;
 pub mod keys;
 pub mod media;
 pub mod net;
 pub mod notify;
+pub mod opencode;
 pub mod power;
 pub mod powershell;
 pub mod privacy;

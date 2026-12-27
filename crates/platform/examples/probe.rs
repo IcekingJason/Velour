@@ -154,6 +154,31 @@ fn main() {
                     }
                 }
             }
+            "indexer" => {
+                // `probe indexer [id] [words...]`: registered indexers, or one of them searching.
+                let mut args = std::env::args().skip(2);
+                let id = args.next();
+                let q = args.collect::<Vec<_>>().join(" ");
+                for p in indexer::all() {
+                    println!("registered: {} ({}) available={}", p.name(), p.id(), p.available());
+                }
+                if let Some(id) = id {
+                    match indexer::get(&id) {
+                        None => println!("no indexer {id:?}"),
+                        Some(p) => {
+                            let mut pass = 0;
+                            let out = p.stream(&q, 8, &mut |hits| {
+                                pass += 1;
+                                println!("  pass {pass} ({:?}): {} hits", t.elapsed(), hits.len());
+                                for h in hits {
+                                    println!("     {} ({})", h.path, if h.folder { "folder" } else { "file" });
+                                }
+                            });
+                            println!("  {out:?} in {:?}", t.elapsed());
+                        }
+                    }
+                }
+            }
             "uapi" => match uapi::get("https://uapis.cn/api/v1/saying", std::env::args().nth(2).as_deref().unwrap_or(""), 8000) {
                 Ok(a) => println!("quota {:?}\n{}", a.quota, a.body),
                 Err(e) => println!("failed: {}", e.message()),
@@ -174,6 +199,27 @@ fn main() {
                 }
             }
             "ps" => println!("{:?}", powershell::run(&std::env::args().skip(2).collect::<Vec<_>>().join(" "), powershell::TIMEOUT)),
+            "opencode-go" => match opencode::login() {
+                None => println!("no OpenCode Go login found"),
+                Some(l) => {
+                    println!("{} API key(s), Console sign-in: {}", l.keys.len(), l.console.is_some());
+                    for (i, k) in l.keys.iter().enumerate() {
+                        let bearer = format!("Bearer {}", k.key);
+                        let t = Instant::now();
+                        match web::request("GET", opencode::USAGE, &[("Authorization", bearer.as_str()), ("Accept", "application/json")], None, 64 << 10, &[], 4000, 8000, |_| {}) {
+                            Ok(r) => {
+                                let body = r.text();
+                                let seen = util::now();
+                                match smooth_core::usage::opencode_go(&body, seen) {
+                                    Some(p) => println!("key {i} {label:?}: {} in {:?} -> {p:?}", r.status, t.elapsed(), label = k.label),
+                                    None => println!("key {i} {label:?}: {} in {:?} -> {}", r.status, t.elapsed(), &body[..body.len().min(200)], label = k.label),
+                                }
+                            }
+                            Err(e) => println!("key {i}: failed {e}"),
+                        }
+                    }
+                }
+            },
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);

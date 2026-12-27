@@ -13,8 +13,26 @@ those who use Smooth: what they will notice, in plain words.
 - The quick-launch grid in Start holds apps, sites, files and web pages side by side. Drag a tile to move it, choose one
   with the arrow keys and move it with Alt+← / Alt+→, give it a trigger alias (`@rs`) in its right-click menu, and pin
   files, sites and addresses straight from a search row. Typing an alias brings its tile first.
-- File search asks Everything first when it is installed (`Everything64.dll`, then `es.exe`), and falls back to the
+- File search indexers are now pluggable and switchable. Windows' own index is the default; Everything
+  (`Everything64.dll`, then `es.exe`) and Arke (through `arke.exe --api` search) are registered beside it and chosen
+  under *Settings → Start and search → Find files with*. A chosen indexer that is not running falls back to the
   Windows index. `+report` searches files only, from the first letter on.
+- The clipboard history (Win+V) was rebuilt to match the Search panel: one compact 500 px column with a rounded search
+  field, sort chips, tinted row tiles with matched letters lit and kind chips, an inline drawer with action pills and
+  a picture thumbnail for the chosen row, and a key-cap footer. The separate side preview and picture grid are gone,
+  and every sort scrolls as one list.
+- *Settings → Appearance* gains a **Monet** accent (the sixth-colour gradient swatch): the wallpaper's six colour
+  families are blended into a soft accent, with the six colours shown in the swatch, and `[look] accent = "monet"`.
+  It sits next to Automatic, Windows and the fixed colours.
+- *Settings → Appearance → Date format* (`[look] date_format`) writes dates in a pattern the user chooses
+  (`yyyy-MM-dd`, `ddd d MMM`, `dddd, MMMM d`…) in the bar, Home, calendar labels and search rows, with a live preview
+  under the field; empty keeps the language's own form.
+- *Settings → Bar* has **Keep floating panels centred** (`[bar] floating_center`) when *Floating panels* is on:
+  Start, Home, search, quick settings and the other floating panels open over the middle of the bar instead of over
+  the island that opened them, while the bar's icons stay where they are.
+- Web search engines are no longer built in. Under *Settings → Start and search → Own search engines* the user adds
+  a keyword and an address format (`https://github.com/search?q={query}`), then types `gh rust` or `哔哩哔哩 原神`.
+  The old compiled-in shortcuts (`yt`, `gh`, `wiki`, `maps`, `so`, `crates`) were removed.
 - Sites people type by name (`b站`, `gh`, `yt`, `视频`, a typo away from one) open straight from search.
 - `10 km to mi`, `100 c to f`, `2 gb in mb`: units are converted in search, and Enter copies the answer.
 - `:rust` asks Bing what people type next and puts the suggestions above the web search row. A typed address shows the

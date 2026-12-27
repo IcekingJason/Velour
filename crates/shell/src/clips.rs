@@ -181,8 +181,8 @@ impl App {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
-        let grid = self.st.sort == Sort::Pictures;
-        let row = if grid { clips::COLS } else { 1 };
+        // One compact column for every sort, as in the Search panel.
+        let row = 1;
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
         let to = match k {
@@ -190,8 +190,6 @@ impl App {
             // The last row may be a short one.
             VK_DOWN if at / row < last / row => (at + row).min(last),
             VK_UP | VK_DOWN => at,
-            VK_LEFT if grid => at.saturating_sub(1),
-            VK_RIGHT if grid => (at + 1).min(last),
             VK_PRIOR => at.saturating_sub(row * clips::PAGE),
             VK_NEXT => (at + row * clips::PAGE).min(last),
             VK_HOME if ctrl => 0,

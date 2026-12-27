@@ -79,7 +79,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 /// The colour of a kind on this theme: soft pastels on dark glass, deeper shades on white glass.
-fn tint_color(c: &Palette, t: Tint) -> Color {
+pub(crate) fn tint_color(c: &Palette, t: Tint) -> Color {
     let pick = |dark: u32, light: u32| if c.dark { rgb(dark) } else { rgb(light) };
     match t {
         Tint::Accent => c.accent,
@@ -92,7 +92,7 @@ fn tint_color(c: &Palette, t: Tint) -> Color {
     }
 }
 
-fn soft(c: &Palette, col: Color, k: f32) -> Color {
+pub(crate) fn soft(c: &Palette, col: Color, k: f32) -> Color {
     col.alpha(if c.dark { k } else { k * 0.78 })
 }
 
@@ -184,7 +184,7 @@ impl Feature {
 /// template to puzzle over; the others go straight to the panel or action they stand for.
 pub fn features() -> Vec<Feature> {
     vec![
-        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", desc: "Everything & Windows index", keys: &["+"], act: Act::SearchExample("+".into()) },
+        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", desc: "Windows index, Everything or Arke", keys: &["+"], act: Act::SearchExample("+".into()) },
         Feature { glyph: g::GLOBE, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":".into()) },
         Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample(">".into()) },
         Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", desc: "=2+2*3, sqrt(16)", keys: &["="], act: Act::SearchExample("=".into()) },
@@ -369,7 +369,7 @@ fn icon_tile(ui: &Ui, h: &Hit, r: Rect, radius: f32, glyph: f32, real: f32) {
 }
 
 /// A small pill with the kind of a row in it.
-fn chip(ui: &Ui, right: f32, cy: f32, kind: &str, tint: Tint) -> f32 {
+pub(crate) fn chip(ui: &Ui, right: f32, cy: f32, kind: &str, tint: Tint) -> f32 {
     let c = ui.c;
     let col = tint_color(&c, tint);
     let w = ui.p.measure(kind, 10.0, 600) + 14.0;
@@ -391,12 +391,11 @@ fn switch(ui: &Ui, right: f32, cy: f32, on: bool) {
     ui.p.circle(x, t.cy(), 7.0, if on { c.on_accent } else { c.dim });
 }
 
-/// A title with the letters that matched lit in the colour of the kind. Accents need not be typed to light them.
-fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
+/// A title with the letters that matched `q` lit in the colour of the kind. Accents need not be typed to light them.
+pub(crate) fn title_matched(ui: &mut Ui, title: &str, q: &str, tint: Tint, r: Rect, size: f32, weight: u16) {
     let c = ui.c;
-    let tint = tint_color(&c, h.tint);
-    let q = query(ui.st);
-    let chars: Vec<char> = h.title.chars().collect();
+    let tint = tint_color(&c, tint);
+    let chars: Vec<char> = title.chars().collect();
     let low: Vec<char> = chars.iter().map(|&ch| smooth_core::search::fold(ch)).collect();
     let mut mark: Option<(usize, usize)> = None;
     // The whole query first, then its words; a hit at the very start wins over one further in.
@@ -415,7 +414,7 @@ fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
         }
     }
     let Some((at, len)) = mark else {
-        ui.text(&h.title, r, size, weight, c.text);
+        ui.text(title, r, size, weight, c.text);
         return;
     };
     let pre: String = chars[..at].iter().collect();
@@ -442,13 +441,13 @@ const PILL_GAP: f32 = 6.0;
 fn thumb_of(h: &Hit) -> bool {
     matches!(&h.icon, IconRef::File(p) if p.starts_with("preview:"))
 }
-/// Widths of the action pills that fit in the drawer of `h`, left to right.
-fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
-    // The panel is W wide; inside it the row card loses its padding, then the drawer its own, then the thumbnail.
-    let avail = W - 2.0 * PAD - 24.0 - if thumb_of(h) { 44.0 } else { 0.0 };
+/// Widths of the action pills that fit in the drawer, left to right. The panel is W wide; inside it the row card loses
+/// its padding, then the drawer its own, then a thumbnail when there is one (`thumb`).
+pub(crate) fn fit_pills(sh: &smooth_compose::painter::Shared, actions: &[(char, &'static str, Act)], thumb: bool) -> Vec<f32> {
+    let avail = W - 2.0 * PAD - 24.0 - if thumb { 44.0 } else { 0.0 };
     let mut v: Vec<f32> = vec![];
     let mut used = 0.0;
-    for (_, l, _) in &h.more {
+    for (_, l, _) in actions {
         // Padding, sign, gap, words, padding.
         let w = 9.0 + 12.0 + 5.0 + sh.measure(l, 11.0, 500, None).0 + 10.0;
         let add = if v.is_empty() { w } else { w + PILL_GAP };
@@ -459,6 +458,41 @@ fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
         v.push(w);
     }
     v
+}
+/// Widths of the action pills that fit in the drawer of `h`, left to right.
+fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
+    fit_pills(sh, &h.more, thumb_of(h))
+}
+/// The pills of a drawer, from `d.x` rightwards, centred on its height. `focused` lights the one the arrows are on.
+pub(crate) fn draw_pills(ui: &mut Ui, actions: &[(char, &'static str, Act)], pills: &[f32], d: Rect, focused: Option<usize>) {
+    let c = ui.c;
+    let mut x = d.x;
+    for (k, ((gl, l, act), w)) in actions.iter().zip(pills).enumerate() {
+        let pr = rect(x, d.cy() - 13.0, *w, 26.0);
+        let bad = *gl == g::DELETE;
+        let on = focused == Some(k);
+        if on {
+            ui.p.fill(pr, 13.0, soft(&c, c.accent, 0.30));
+            ui.p.stroke(pr, 13.0, 1.4, c.accent);
+        } else {
+            ui.p.fill(pr, 13.0, c.track);
+        }
+        ui.p.icon(
+            *gl,
+            rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0),
+            11.0,
+            if bad {
+                c.bad
+            } else if on {
+                c.accent
+            } else {
+                c.dim
+            },
+        );
+        ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, if on { 600 } else { 500 }, if bad { c.bad } else { c.text });
+        ui.spot(pr, l, 13.0, act.clone());
+        x += *w + PILL_GAP;
+    }
 }
 /// How many of a row's actions show as pills in its drawer when it is chosen.
 pub fn pill_count(sh: &smooth_compose::painter::Shared, h: &Hit) -> usize {
@@ -521,9 +555,9 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     }
     let t = rect(text_x, top.y, (edge - 10.0 - text_x).max(20.0), top.h);
     if h.sub.is_empty() {
-        title_matched(ui, h, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
+        title_matched(ui, &h.title, query(ui.st), h.tint, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
     } else {
-        title_matched(ui, h, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
+        title_matched(ui, &h.title, query(ui.st), h.tint, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
         let sr = rect(t.x, t.y + 22.0, t.w, 16.0);
         ui.p.clip(sr);
         ui.text(&h.sub, sr, 11.0, 400, c.dim);
@@ -544,33 +578,8 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
             ui.p.stroke(fr, 8.0, 1.0, c.line);
             d.cut_left(44.0);
         }
-        let mut x = d.x;
-        for (k, ((gl, l, act), w)) in h.more.iter().zip(&pills).enumerate() {
-            let pr = rect(x, d.cy() - 13.0, *w, 26.0);
-            let bad = *gl == g::DELETE;
-            let focused = selected && ui.st.hit_action == Some(k);
-            if focused {
-                ui.p.fill(pr, 13.0, soft(&c, c.accent, 0.30));
-                ui.p.stroke(pr, 13.0, 1.4, c.accent);
-            } else {
-                ui.p.fill(pr, 13.0, c.track);
-            }
-            ui.p.icon(
-                *gl,
-                rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0),
-                11.0,
-                if bad {
-                    c.bad
-                } else if focused {
-                    c.accent
-                } else {
-                    c.dim
-                },
-            );
-            ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, if focused { 600 } else { 500 }, if bad { c.bad } else { c.text });
-            ui.spot(pr, l, 13.0, act.clone());
-            x += *w + PILL_GAP;
-        }
+        let focused = selected.then_some(ui.st.hit_action).flatten();
+        draw_pills(ui, &h.more, &pills, d, focused);
     }
 }
 

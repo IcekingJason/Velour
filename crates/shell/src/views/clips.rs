@@ -1,90 +1,86 @@
-//! What was copied: the list under Win+V with a closer look at what is selected, and the card of a
-//! screenshot that was just taken.
+//! What was copied: a compact single-column list in the manner of the Search panel, with a closer look at what is
+//! chosen as a drawer right inside its row, and the card of a screenshot that was just taken.
+//!
+//! One panel 500 px wide: a rounded search field, quiet sort chips, rows 46 px high with a tinted sign, the title
+//! with the letters that matched lit, a line under it and a chip naming its kind (a pin when kept). The chosen row
+//! opens in place: a picture shows itself as a small thumbnail, and what can be done with the item sits next to it as
+//! pill buttons — whatever does not fit stays behind `⋯` and in the right-click menu. The footer says what the keys do.
 use super::home::ago;
-use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
-const PAD: f32 = 18.0;
-const TOP: f32 = 44.0;
-const LIST: f32 = 440.0;
-const ROW: f32 = 56.0;
-const HEAD: f32 = 28.0;
-/// Pictures stand next to each other when there is nothing else in the list.
-pub const COLS: usize = 4;
-const CELL: f32 = 138.0;
+const W: f32 = 500.0;
+const PAD: f32 = 14.0;
+const FIELD_H: f32 = 46.0;
+const ROW: f32 = 46.0;
+const DRAWER: f32 = 46.0;
+const FOOT: f32 = 22.0;
+const CHIPS_H: f32 = 26.0;
+const ROWS: usize = 6;
+const HEAD: f32 = 24.0;
 /// How many rows Page Up and Page Down go.
 pub const PAGE: usize = 6;
 
-pub fn size(ctx: Ctx) -> (f32, f32) {
-    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
+/// How many of those in the list are kept for good; they come first.
+fn pins(st: &State) -> usize {
+    st.clips.iter().take_while(|id| st.stash.get(**id).is_some_and(|i| i.pinned)).count()
 }
-fn grid(st: &State) -> bool {
-    st.sort == Sort::Pictures
+/// How many small labels divide the list: Kept, Recent, or both.
+fn heads(st: &State) -> usize {
+    let p = pins(st);
+    if p == 0 {
+        0
+    } else if p < st.clips.len() {
+        2
+    } else {
+        1
+    }
+}
+fn chosen(st: &State) -> Option<&StashItem> {
+    st.clips.get(st.selected).and_then(|id| st.stash.get(*id))
+}
+fn body_height(st: &State) -> f32 {
+    st.clips.len() as f32 * ROW + heads(st) as f32 * HEAD + if chosen(st).is_some() { DRAWER } else { 0.0 }
+}
+/// The most of the list shown before it scrolls: six rows and the drawer of the chosen one, with room for the labels.
+fn body_most() -> f32 {
+    ROWS as f32 * ROW + DRAWER + 2.0 * HEAD
+}
+
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let w = W.min(ctx.w - 24.0);
+    if st.clips.is_empty() {
+        return (w, (PAD + FIELD_H + 10.0 + 132.0 + PAD).min(ctx.h - 24.0));
+    }
+    let shown = body_height(st).min(body_most());
+    (w, (PAD + FIELD_H + 10.0 + CHIPS_H + 8.0 + shown + 8.0 + FOOT + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
-    let mut top = a.cut_top(TOP);
-    let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
-    let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
-    top.cut_right(10.0);
-    // What is kept for good stays, so there has to be something else to clear.
-    if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
-        let b = top.cut_left(TOP);
-        top.cut_left(10.0);
-        // The shape of the field it stands next to.
-        ui.p.fill(b, 14.0, c.well);
-        ui.p.icon(g::DELETE, b, 16.0, c.dim);
-        let clear = tr("Clear everything");
-        // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
-    }
-    ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
-
-    let mut foot = a.cut_bottom(20.0);
-    a.cut_bottom(12.0);
-    let n = plural(st.clips.len() as u64, "item", "items");
-    let w = ui.p.measure(&n, 11.5, 400) + 4.0;
-    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
-        let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
-        ui.p.fill(k, 6.0, c.track);
-        ui.center(key, k, 11.0, 600, c.dim);
-        foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
-    }
-
+    search_field(ui, a.cut_top(FIELD_H));
+    a.cut_top(10.0);
     if st.clips.is_empty() {
         if !st.draft(Field::Clips).trim().is_empty() {
-            return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
-        }
-        if !st.cfg.feeds.clipboard {
-            ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
+            ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
+        } else if !st.cfg.feeds.clipboard {
+            ui.empty(rect(a.x, a.y + 6.0, a.w, a.h - 44.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
-            return;
+        } else {
+            ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
         }
-        return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
-    }
-    if grid(st) {
-        ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
         return;
     }
-    let side = a.cut_right(a.w * 0.42);
-    a.cut_right(14.0);
-    let pins = pins(st);
-    ui.out.body = Some((a, st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }));
-    if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
-        closer(ui, i, side);
-    }
+    sorts(ui, a.cut_top(CHIPS_H));
+    a.cut_top(8.0);
+    let foot = a.cut_bottom(FOOT);
+    a.cut_bottom(8.0);
+    footer(ui, foot);
+    ui.out.body = Some((a, body_height(st)));
 }
 
 fn sort_name(s: Sort) -> &'static str {
@@ -95,108 +91,248 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Files => tr("Files"),
     }
 }
-/// How many of those in the list are kept for good; they come first.
-fn pins(st: &State) -> usize {
-    st.clips.iter().take_while(|id| st.stash.get(**id).is_some_and(|i| i.pinned)).count()
+
+/// The rounded search field, shaped like the one in the Search panel: accent ring while the caret is in it, a clear
+/// button once something is typed.
+fn search_field(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let on = st.field == Some(Field::Clips);
+    let radius = r.h / 2.0;
+    ui.p.fill(r, radius, if on { c.raised } else { c.well });
+    ui.p.stroke(r, radius, 1.0, c.line);
+    if on {
+        ui.p.stroke(r, radius, 1.5, c.accent.alpha(if c.dark { 0.6 } else { 0.7 }));
+    }
+    let placeholder = tr("Search what you copied");
+    let s = ui.spot(r, placeholder, radius, Act::Field(Field::Clips));
+    s.role = Role::Field;
+    s.glow = None;
+    let mut inner = r.inset(15.0, 0.0);
+    ui.p.icon(g::SEARCH, inner.cut_left(19.0).center(17.0, 17.0), 15.0, if on { c.accent } else { c.dim });
+    inner.cut_left(9.0);
+    if !st.draft(Field::Clips).is_empty() {
+        let b = inner.cut_right(28.0).center(24.0, 24.0);
+        ui.p.fill(b, 12.0, c.track);
+        ui.p.icon(g::CLOSE, b, 9.5, c.dim);
+        let clear = tr("Clear");
+        ui.spot(b, clear, 12.0, Act::ClipsSearchClear).tip = Some(clear.into());
+        inner.cut_right(6.0);
+    }
+    ui.edit(inner, Field::Clips, placeholder, 15.0);
+}
+
+/// The sorts as quiet chips on the left, the way the Search panel carries a mode chip; the button that clears what is
+/// not kept sits on the right.
+fn sorts(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut x = r.x;
+    for s in Sort::ALL {
+        let label = sort_name(s);
+        let on = s == st.sort;
+        let w = ui.p.measure(label, 11.5, if on { 600 } else { 500 }) + 22.0;
+        let q = rect(x, r.y + 1.0, w, 24.0);
+        if on {
+            ui.p.fill(q, 12.0, super::search::soft(&c, c.accent, 0.20));
+            ui.center(label, q, 11.5, 600, c.accent);
+        } else {
+            ui.p.fill(q, 12.0, c.well);
+            ui.center(label, q, 11.5, 500, c.dim);
+        }
+        ui.spot(q, label, 12.0, Act::Sort(s)).role = Role::Radio(on);
+        x += w + 6.0;
+    }
+    // What is kept for good stays, so there has to be something else to clear.
+    if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
+        let b = rect(r.right() - 24.0, r.y + 1.0, 24.0, 24.0);
+        ui.p.fill(b, 12.0, c.track);
+        ui.p.icon(g::DELETE, b, 10.5, c.dim);
+        let clear = tr("Clear everything");
+        ui.spot(b, clear, 12.0, Act::StashClear).tip = Some(clear.into());
+    }
+}
+
+/// The key caps for what can be done from the keyboard; Enter pastes, the rest are one line away.
+fn footer(ui: &mut Ui, mut foot: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let keep = match chosen(st) {
+        Some(i) if i.pinned => tr("Unpin"),
+        _ => tr("Keep"),
+    };
+    let keys: [(&str, &str); 5] = [
+        ("Enter", tr("Paste")),
+        ("Ctrl+Enter", tr("Only copy")),
+        ("Ctrl+P", keep),
+        ("Del", tr("Delete")),
+        ("Esc", tr("Close")),
+    ];
+    for (key, what) in keys {
+        let kw = ui.p.measure(key, 10.0, 600) + 12.0;
+        if foot.w < kw + 26.0 {
+            break;
+        }
+        let kr = rect(foot.x, foot.y + 2.0, kw, 18.0);
+        ui.p.fill(kr, 6.0, c.raised);
+        ui.p.stroke(kr, 6.0, 1.0, c.line);
+        ui.center(key, kr, 10.0, 600, c.dim);
+        foot.cut_left(kw + 6.0);
+        let ww = ui.p.measure(what, 11.0, 400) + 14.0;
+        ui.text(what, rect(foot.x, foot.y, ww.min(foot.w), foot.h), 11.0, 400, c.faint);
+        foot.cut_left(ww.min(foot.w));
+    }
 }
 
 pub fn body(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area();
-    if grid(st) {
-        for (n, row) in st.clips.chunks(COLS).enumerate() {
-            for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(COLS, 10.0)).enumerate() {
-                if let Some(i) = st.stash.get(*id) {
-                    cell(ui, i, r, n * COLS + k);
-                }
-            }
-        }
-        return;
-    }
+    let st = ui.st;
+    let a = ui.p.area();
     let pins = pins(st);
-    let mut chosen = None;
+    let selected = st.selected;
+    let query = st.draft(Field::Clips).trim().to_string();
+    let mut y = a.y;
     for (n, id) in st.clips.iter().enumerate() {
         if pins > 0 && (n == 0 || n == pins) {
-            ui.text(if n == 0 { tr("Kept") } else { tr("Recent") }, a.cut_top(HEAD).inset(6.0, 0.0), 12.0, 600, c.faint);
+            let label = if n == 0 { tr("Kept") } else { tr("Recent") };
+            ui.text(label, rect(a.x, y, a.w, HEAD).inset(6.0, 0.0), 11.0, 600, ui.c.faint);
+            y += HEAD;
         }
-        let r = a.cut_top(ROW);
-        if let Some(i) = st.stash.get(*id) {
-            row(ui, i, r, n);
-            if n == st.selected {
-                chosen = Some((i, r));
-            }
-        }
-    }
-    // After all rows, so that no row changes its place among the others when the pointer chooses another one.
-    if let Some((i, r)) = chosen {
-        actions(ui, i, r.inset(2.0, 1.5));
+        let Some(item) = st.stash.get(*id) else { continue };
+        let on = n == selected;
+        let height = ROW + if on { DRAWER } else { 0.0 };
+        row(ui, item, rect(a.x, y, a.w, height), on, &query);
+        y += height;
     }
 }
 
-/// Room at the end of the chosen row for what can be done with it.
-const ACTIONS: f32 = 3.0 * 32.0 + 6.0;
-/// What can be done with the chosen row without going to the other side for it.
-fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
-    let mut r = q.inset(10.0, 0.0);
-    let pin = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
-    // From the right, in the order they have next to the big button.
-    for (glyph, label, act) in [(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))] {
-        ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act).tip = Some(label.into());
+/// What a copied thing is and the colour of its kind, the same words and colours the Search list uses for the stash.
+fn kind_of(i: &StashItem) -> (&'static str, Tint) {
+    match &i.kind {
+        StashKind::Text(_) if i.link().is_some() => (tr("Web"), Tint::Pink),
+        StashKind::Text(_) => (tr("Text"), Tint::Pink),
+        StashKind::Code { .. } => (tr("Code"), Tint::Warm),
+        StashKind::Image(_) if i.shot() => (tr("Screenshot"), Tint::Violet),
+        StashKind::Image(_) => (tr("Picture"), Tint::Violet),
+        StashKind::Files(_) => (tr("File"), Tint::Mint),
     }
 }
 
-/// Makes a place in the list behave: choose, paste, menu, drag.
-fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
-    let on = n == ui.st.selected;
-    if on {
-        ui.out.ring = Some((q, radius));
+/// What can be done with an item besides pasting it (which Enter does): the drawer pills, in order. Whatever does not
+/// fit stays behind `⋯` and in `Menu::Stash`, which has the same actions.
+fn actions(i: &StashItem) -> Vec<(char, &'static str, Act)> {
+    let mut v = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
+    match &i.kind {
+        StashKind::Image(p) => v.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
+        StashKind::Files(f) => v.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
+        StashKind::Text(_) => v.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+        StashKind::Code { .. } => {}
     }
-    let label = format!("{}, {}", title(i), ago(ui.st, i.at));
-    let s = ui.spot(q, &label, radius, Act::Paste(i.id));
-    s.role = Role::Radio(on);
+    v.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
+    v.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
+    v
+}
+
+/// One row of the compact list. At rest: sign, title with its matched letters lit, a line under it, and on the right
+/// the kind as a chip (and a pin when kept). The chosen row opens a drawer inside the same card: a thumbnail for a
+/// picture and the action pills next to it.
+fn row(ui: &mut Ui, i: &StashItem, r: Rect, selected: bool, query: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let q = r.inset(0.0, 2.0);
+    let top = rect(q.x, q.y, q.w, ROW - 4.0);
+    let (label, tint) = kind_of(i);
+    if selected {
+        ui.p.fill(q, 12.0, c.raised);
+        ui.p.fill(rect(q.x + 1.0, top.cy() - 9.0, 3.0, 18.0), 1.5, super::search::tint_color(&c, tint));
+        ui.out.ring = Some((q, 12.0));
+    }
+    let actions = actions(i);
+    let thumb = i.face().is_some();
+    let pills = if selected { super::search::fit_pills(ui.p.shared(), &actions, thumb) } else { vec![] };
+    let overflow = selected && pills.len() < actions.len();
+    let (title, when) = (super::clips::title(i), ago(st, i.at));
+    let sub = [when.as_str(), about(i).as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let s = ui.spot(top, &format!("{title}, {when}"), 12.0, Act::Paste(i.id));
+    s.role = Role::Radio(selected);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
-}
-fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
-    let (st, c) = (ui.st, ui.c);
-    let q = r.inset(2.0, 1.5);
-    choice(ui, i, q, 14.0, n);
+    // Off screen: no need to paint it, but the place belongs to the list all the same.
     if !ui.p.sees(q) {
         return;
     }
-    let mut r = q.inset(5.0, 0.0);
-    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
-    r.cut_left(12.0);
-    r.cut_right(5.0);
-    if n == st.selected {
-        r.cut_right(ACTIONS);
-    } else if i.pinned {
-        ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
+    let tile = rect(top.x + 10.0, top.cy() - 15.0, 30.0, 30.0);
+    row_tile(ui, i, tile);
+    let text_x = top.x + 50.0;
+    let mut edge = top.right() - 12.0;
+    let mut more = None;
+    if overflow {
+        let b = rect(edge - 24.0, top.cy() - 11.0, 24.0, 22.0);
+        ui.p.icon(g::MORE, b.center(14.0, 14.0), 12.0, c.dim);
+        more = Some(b);
+        edge -= 28.0;
     }
-    ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 }, c.text);
-    let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-    ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
-}
-fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
-    let (st, c) = (ui.st, ui.c);
-    let q = rect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 6.0);
-    choice(ui, i, q, 15.0, n);
-    if !ui.p.sees(q) {
-        return;
-    }
-    let mut a = q.inset(5.0, 5.0);
-    let line = a.cut_bottom(20.0);
-    tile(ui, i, a, 11.0);
     if i.pinned {
-        let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
-        ui.p.fill(b, 10.0, c.accent);
-        ui.p.icon(g::PIN, b, 10.0, c.on_accent);
+        let p = rect(edge - 18.0, top.cy() - 7.0, 14.0, 14.0);
+        ui.p.icon(g::PIN, p, 12.0, c.accent);
+        edge -= 22.0;
     }
-    let when = ago(st, i.at);
-    let w = ui.p.measure(&when, 11.0, 400) + 3.0;
-    let mut line = line.inset(4.0, 0.0);
-    ui.right(&when, line.cut_right(w), 11.0, 400, c.faint);
-    ui.text(&title(i), line, 11.5, 400, c.dim);
+    edge -= super::search::chip(ui, edge, top.cy(), label, tint);
+    let t = rect(text_x, top.y, (edge - 10.0 - text_x).max(20.0), top.h);
+    super::search::title_matched(ui, &title, query, tint, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
+    let sr = rect(t.x, t.y + 22.0, t.w, 16.0);
+    ui.p.clip(sr);
+    ui.text(&sub, sr, 11.0, 400, c.dim);
+    ui.p.unclip();
+    if let Some(b) = more {
+        let label = tr("More actions");
+        ui.spot(b, label, 10.0, Act::Open(What::Menu(Menu::Stash(i.id)))).tip = Some(label.into());
+    }
+    if selected {
+        // The drawer sits under the words of the row, inside the same card — as on the Search panel.
+        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, DRAWER - 6.0);
+        if thumb {
+            let fr = rect(d.x, d.cy() - 17.0, 34.0, 34.0);
+            ui.p.fill(fr, 8.0, c.track);
+            ui.picture(&IconRef::File(format!("preview:{}", i.face().unwrap_or_default())), fr.inset(2.0, 2.0));
+            ui.p.stroke(fr, 8.0, 1.0, c.line);
+            d.cut_left(44.0);
+        }
+        super::search::draw_pills(ui, &actions, &pills, d, None);
+    }
+}
+
+/// The sign of a row, in the same manner as the Search list: real pictures show themselves, the rest stand on a soft
+/// square in the colour of their kind.
+fn row_tile(ui: &Ui, i: &StashItem, r: Rect) {
+    let c = ui.c;
+    let (_, tint) = kind_of(i);
+    let col = super::search::tint_color(&c, tint);
+    if let Some(p) = i.face() {
+        if let Some(b) = ui.st.icon(&format!("preview:{p}")) {
+            ui.p.image(&b, r, 8.5, 1.0);
+            ui.p.stroke(r, 8.5, 1.0, c.line);
+        } else {
+            ui.p.fill(r, 8.5, super::search::soft(&c, col, 0.18));
+            ui.p.icon(g::PICTURE, r, 13.5, col);
+        }
+        return;
+    }
+    if let StashKind::Files(f) = &i.kind {
+        ui.picture(&IconRef::File(f.first().cloned().unwrap_or_default()), r.center(26.0, 26.0));
+        return;
+    }
+    if let StashKind::Text(_) = &i.kind {
+        if let Some(color) = i.color() {
+            ui.p.fill(r.inset(1.0, 1.0), 8.0, color);
+            ui.p.stroke(r.inset(1.0, 1.0), 8.0, 1.0, c.line);
+            return;
+        }
+    }
+    let glyph = match &i.kind {
+        StashKind::Text(_) if i.link().is_some() => g::LINK,
+        StashKind::Text(_) => g::TEXT,
+        StashKind::Code { .. } => g::KEY,
+        StashKind::Image(_) => g::PICTURE,
+        StashKind::Files(_) => g::FILE,
+    };
+    ui.p.fill(r, 8.5, super::search::soft(&c, col, 0.18));
+    ui.p.icon(glyph, r, 13.5, col);
 }
 
 fn base(path: &str) -> &str {
@@ -267,106 +403,6 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
-/// A closer look at what is selected, and all that can be done with it.
-fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    ui.card(a);
-    let mut a = a.inset(12.0, 12.0);
-    let mut row = a.cut_bottom(36.0);
-    let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
-    match &i.kind {
-        StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
-        StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
-        StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
-        StashKind::Code { .. } => {}
-    }
-    more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
-    more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
-    for (glyph, label, act) in more.into_iter().rev() {
-        ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
-    }
-    row.cut_right(6.0);
-    ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
-    a.cut_bottom(10.0);
-
-    let mut facts = vec![ago(st, i.at), about(i)];
-    if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
-        facts.push(bytes(p.bytes));
-    }
-    facts.retain(|f| !f.is_empty());
-    ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
-    if !matches!(i.kind, StashKind::Text(_)) {
-        ui.center(&title(i), a.cut_bottom(22.0), 14.0, 600, c.text);
-    }
-    a.cut_bottom(8.0);
-
-    if let Some(p) = i.face() {
-        // The small one stands in until the large one is there.
-        let large = st.icon(&format!("{BIG}{p}"));
-        match large.or_else(|| st.icon(&format!("preview:{p}"))) {
-            Some(b) => framed(ui, &b, a),
-            None => ui.p.icon(g::PICTURE, a, 34.0, c.faint),
-        }
-        return;
-    }
-    match &i.kind {
-        StashKind::Text(t) => match i.color() {
-            Some(col) => {
-                ui.p.fill(a, 12.0, col);
-                let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
-                ui.center(t.trim(), a, 22.0, 600, ink);
-            }
-            None if i.link().is_some() => {
-                let (t, w) = (t.trim(), a.w - 24.0);
-                let h = ui.p.height(t, 12.5, 400, w).min(120.0);
-                let mut a = a.center(w, 72.0 + 16.0 + 24.0 + 4.0 + h);
-                tile(ui, i, a.cut_top(72.0).center(72.0, 72.0), 20.0);
-                a.cut_top(16.0);
-                let site = title(i);
-                ui.center(site.split(['/', '?', '#']).next().unwrap_or(&site), a.cut_top(24.0), 17.0, 600, c.text);
-                a.cut_top(4.0);
-                ui.p.clip(a);
-                ui.p.text(t, a, TextStyle { size: 12.5, weight: 400, align: Align::Center, color: c.accent, wrap: true });
-                ui.p.unclip();
-            }
-            // A few words get the whole place.
-            None if t.trim().chars().count() <= 90 && t.trim().lines().count() <= 3 => {
-                let (t, w) = (t.trim(), a.w - 24.0);
-                let h = ui.p.height(t, 19.0, 400, w).min(a.h);
-                ui.p.text(t, a.center(w, h + 2.0), TextStyle { size: 19.0, weight: 400, align: Align::Center, color: c.text, wrap: true });
-            }
-            None => {
-                let a = a.inset(3.0, 2.0);
-                let t: String = t.trim_matches(['\r', '\n']).replace('\t', "    ").chars().take(1600).collect();
-                ui.p.clip(a);
-                ui.p.text(&t, a, TextStyle { size: 13.0, weight: 400, align: Align::Left, color: c.text, wrap: true });
-                ui.p.unclip();
-            }
-        },
-        StashKind::Files(f) if f.len() > 1 => {
-            for f in f {
-                if a.h < 30.0 {
-                    break;
-                }
-                let mut r = a.cut_top(30.0);
-                ui.picture(&IconRef::File(f.clone()), r.cut_left(24.0).center(22.0, 22.0));
-                r.cut_left(9.0);
-                ui.text(base(f), r, 12.5, 400, c.text);
-            }
-        }
-        _ => tile(ui, i, a.center(96.0, 96.0), 22.0),
-    }
-}
-/// A picture as large as fits, but a small one is not blown up much.
-fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
-    let (w, h) = (b.w as f32, b.h as f32);
-    let k = (a.w / w).min(a.h / h).min(2.0);
-    let r = a.center((w * k).round(), (h * k).round());
-    let q = 12.0f32.min(r.w.min(r.h) / 4.0);
-    ui.p.image(b, r, q, 1.0);
-    ui.p.stroke(r, q, 1.0, ui.c.line);
-}
-
 const SHOT_W: f32 = 380.0;
 const SHOT_PAD: f32 = 10.0;
 const SHOT_FOOT: f32 = 40.0;
@@ -387,7 +423,7 @@ pub fn shot(ui: &mut Ui) {
     let mut foot = a.cut_bottom(SHOT_FOOT);
     a.cut_bottom(8.0);
     ui.p.fill(a, 18.0, c.well);
-    if let Some(b) = st.icon(&format!("{BIG}{p}")) {
+    if let Some(b) = st.icon(&format!("{}{p}", crate::icons::BIG)) {
         let (w, h) = (b.w as f32, b.h as f32);
         let k = (a.w / w).min(a.h / h).min(2.0);
         let r = a.center(w * k, h * k);
@@ -411,4 +447,88 @@ pub fn shot(ui: &mut Ui) {
     foot.cut_right(4.0);
     ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
     ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        State::new(Default::default(), look)
+    }
+    fn ctx(w: f32, h: f32) -> Ctx {
+        Ctx { apps: 0, monitor: 0, w, h }
+    }
+    /// Puts these items straight into the stash, newest first; `push` would fold equal kinds together.
+    fn fill(st: &mut State, kinds: Vec<StashKind>) {
+        let n = kinds.len() as i64;
+        st.stash.items = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| StashItem { id: i as u64 + 1, at: 1_700_000_000 + (n - i as i64) * 60, pinned: false, kind, picture: None })
+            .collect();
+        st.clips = st.stash.find("", Sort::All);
+        st.selected = st.newest();
+    }
+
+    #[test]
+    fn the_clipboard_page_is_a_compact_single_column_like_search() {
+        let mut st = state();
+        // Nothing copied yet: the small empty card, narrower than the desktop.
+        let (w0, h0) = size(&st, ctx(1920.0, 1080.0));
+        assert_eq!(w0, 500.0);
+        assert!(h0 < 240.0);
+        // It never grows wider than the screen allows.
+        assert_eq!(size(&st, ctx(420.0, 800.0)).0, 396.0);
+        // One item, chosen: a row and its inline drawer; more items make it taller, up to six rows and the drawer.
+        fill(&mut st, vec![StashKind::Text("hello from the clipboard".into())]);
+        let (_, one) = size(&st, ctx(1920.0, 1080.0));
+        assert_eq!(body_height(&st), ROW + DRAWER);
+        assert!(one > h0 && one < 300.0);
+        fill(
+            &mut st,
+            (0..12).map(|i| if i == 0 { StashKind::Text(format!("https://example.com/{i}")) } else { StashKind::Text(format!("note number {i}")) }).collect(),
+        );
+        assert_eq!(st.clips.len(), 12);
+        let (_, many) = size(&st, ctx(1920.0, 1080.0));
+        // Twelve rows and a drawer are more than fits at once: the body scrolls and the panel stops growing at six rows.
+        assert!(body_height(&st) > body_most());
+        assert!(many > one && many < 560.0, "{many}");
+        assert_eq!(size(&st, ctx(1920.0, 400.0)).1, 376.0, "never taller than the screen minus the margins");
+    }
+
+    #[test]
+    fn the_drawer_offers_the_kind_of_thing_and_its_state() {
+        let mut st = state();
+        fill(
+            &mut st,
+            vec![
+                StashKind::Text("https://www.rust-lang.org/learn".into()),
+                StashKind::Files(vec![r"C:\notes.txt".into()]),
+                StashKind::Code { code: "482913".into(), from: "Messages".into() },
+                StashKind::Text("plain words".into()),
+            ],
+        );
+        fn item<'a>(st: &'a State, txt: &str) -> &'a StashItem {
+            st.stash.items.iter().find(|i| title(i).contains(txt)).unwrap()
+        }
+        // A link: its kind, the link action, and Keep while it is not pinned.
+        let link = item(&st, "rust-lang.org");
+        assert_eq!(kind_of(link), ("Web", Tint::Pink));
+        let labels: Vec<_> = actions(link).into_iter().map(|a| a.1).collect();
+        assert!(labels.contains(&"Open link") && labels.contains(&"Only copy") && labels.contains(&"Keep") && labels.contains(&"Delete"));
+        // Files offer Show in folder; code has nothing extra; pinned items say Unpin.
+        let file = item(&st, "notes.txt");
+        assert_eq!(kind_of(file), ("File", Tint::Mint));
+        assert!(actions(file).iter().any(|a| a.1 == "Show in folder"));
+        let code = item(&st, "482 913");
+        assert_eq!(kind_of(code).0, "Code");
+        assert!(!actions(code).iter().any(|a| a.1 == "Show in folder" || a.1 == "Open link"));
+        let pinned = item(&st, "plain words").clone();
+        st.stash.items.iter_mut().find(|i| i.id == pinned.id).unwrap().pinned = true;
+        let pinned = st.stash.get(pinned.id).unwrap();
+        assert_eq!(pinned.kind, StashKind::Text("plain words".into()));
+        assert!(actions(pinned).iter().any(|a| a.1 == "Unpin"));
+    }
 }

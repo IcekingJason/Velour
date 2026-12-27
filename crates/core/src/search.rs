@@ -81,23 +81,103 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
-/// `yt lofi` and friends. Returns the label and the address.
-pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
-    let (key, rest) = query.trim().split_once(' ')?;
+/// One web search the user set up in Settings: a keyword (`gh`, `哔哩哔哩`) and the address to open, with the
+/// words put where `{query}` (or `%s`) stands. Nothing is built in: the list comes from `[search] engines`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WebEngine {
+    /// The first word typed; matched without case.
+    pub keyword: String,
+    /// Shown on the row. Empty uses the keyword.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// `https://github.com/search?q={query}`: `{query}`, `{q}` or `%s` is replaced by the encoded words;
+    /// without one they are added at the end.
+    pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineError {
+    /// Empty, more than one word, or starting with a sign search keeps for its own modes.
+    Keyword,
+    /// Not an http(s) address, or it holds spaces.
+    Address,
+}
+
+impl WebEngine {
+    /// Checks what was typed in Settings and tidies it.
+    pub fn build(keyword: &str, name: &str, url: &str) -> Result<WebEngine, EngineError> {
+        let keyword = keyword.trim();
+        if keyword.is_empty()
+            || keyword.chars().count() > 24
+            || keyword.chars().any(|c| c.is_whitespace() || c.is_control())
+            || keyword.starts_with(['+', '＋', ':', '：', '>', '＞', '=', '＝', '@', '＠'])
+        {
+            return Err(EngineError::Keyword);
+        }
+        let url = url.trim();
+        let low = url.to_ascii_lowercase();
+        if !(low.starts_with("https://") || low.starts_with("http://")) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(EngineError::Address);
+        }
+        Ok(WebEngine { keyword: keyword.to_string(), name: name.trim().chars().take(40).collect(), url: url.to_string() })
+    }
+
+    /// What the row says: the name, or the keyword when there is no name.
+    pub fn title(&self) -> &str {
+        if self.name.trim().is_empty() {
+            self.keyword.trim()
+        } else {
+            self.name.trim()
+        }
+    }
+
+    /// The address for `words`: every `{query}`, `{q}` or `%s` replaced by the encoded words, or the words added at
+    /// the end when there is none. `None` when the format is not an http(s) address.
+    pub fn link(&self, words: &str) -> Option<String> {
+        let template = self.url.trim();
+        let low = template.to_ascii_lowercase();
+        if !(low.starts_with("https://") || low.starts_with("http://")) {
+            return None;
+        }
+        let encoded = encode(words.trim());
+        let mut out = String::with_capacity(template.len() + encoded.len());
+        let mut rest = template;
+        let mut replaced = false;
+        while let Some(at) = rest.find(['{', '%']) {
+            out.push_str(&rest[..at]);
+            let tail = &rest[at..];
+            let token = ["{query}", "{q}"].into_iter().find(|t| tail.get(..t.len()).is_some_and(|s| s.eq_ignore_ascii_case(t))).map(str::len).or_else(|| tail.get(..2).filter(|s| s.eq_ignore_ascii_case("%s")).map(|_| 2));
+            match token {
+                Some(n) => {
+                    out.push_str(&encoded);
+                    rest = &tail[n..];
+                    replaced = true;
+                }
+                None => {
+                    let c = tail.chars().next()?;
+                    out.push(c);
+                    rest = &tail[c.len_utf8()..];
+                }
+            }
+        }
+        out.push_str(rest);
+        if !replaced {
+            out.push_str(&encoded);
+        }
+        Some(out)
+    }
+}
+
+/// `<keyword> <words>`: the engine the user set up under that keyword, with its name and the address to open.
+pub fn engine(query: &str, engines: &[WebEngine]) -> Option<(String, String)> {
+    let (word, rest) = query.trim().split_once(char::is_whitespace)?;
     let rest = rest.trim();
-    if rest.is_empty() {
+    if word.is_empty() || rest.is_empty() {
         return None;
     }
-    let (name, base) = match key.to_lowercase().as_str() {
-        "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
-        "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
-        "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
-        "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
-        "crates" => ("crates.io", "https://crates.io/search?q="),
-        _ => return None,
-    };
-    Some((name, format!("{base}{}", encode(rest))))
+    let word = word.to_lowercase();
+    let e = engines.iter().find(|e| e.keyword.trim().to_lowercase() == word)?;
+    Some((e.title().to_string(), e.link(rest)?))
 }
 
 /// `+report` asks for files only, from the first letter on. The part after the sign, trimmed.
@@ -187,8 +267,41 @@ mod tests {
         for q in ["ola@example.com", "example.com:x", "example.com:", "example.com:99999", "notes.txt?a.com", ".com:80", "https://"] {
             assert_eq!(as_url(q), None, "{q}");
         }
-        assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+    }
+    #[test]
+    fn own_web_engines_are_read_from_the_settings() {
+        let gh = WebEngine::build("gh", "GitHub", "https://github.com/search?q={query}").unwrap();
+        let bili = WebEngine::build("哔哩哔哩", "", "https://search.bilibili.com/all?keyword=%s").unwrap();
+        let engines = vec![gh, bili];
+        // Nothing is built in: with no engines configured no keyword is a shortcut.
+        assert_eq!(engine("gh rust", &[]), None);
+        assert_eq!(engine("gh rust", &engines), Some(("GitHub".into(), "https://github.com/search?q=rust".into())));
+        assert_eq!(engine("rust gh", &engines), None);
+        assert_eq!(engine("gh", &engines), None);
+        assert_eq!(engine("GH rust", &engines), Some(("GitHub".into(), "https://github.com/search?q=rust".into())));
+        assert_eq!(engine("gha rust", &engines), None);
+        // Keywords of any script, an empty name falls back to the keyword, and `%s` works like `{query}`.
+        assert_eq!(
+            engine("哔哩哔哩 原神 视频", &engines),
+            Some(("哔哩哔哩".into(), "https://search.bilibili.com/all?keyword=%E5%8E%9F%E7%A5%9E%20%E8%A7%86%E9%A2%91".into()))
+        );
+        // `{q}`, any case, several places, or no place at all (the words are added at the end).
+        let odd = WebEngine::build("x", "X", "https://example.com/{Q}/{query}?q=%s").unwrap();
+        assert_eq!(odd.link("a b"), Some("https://example.com/a%20b/a%20b?q=a%20b".into()));
+        let tail = WebEngine::build("y", "", "https://example.com/search?q=").unwrap();
+        assert_eq!(tail.link("rust"), Some("https://example.com/search?q=rust".into()));
+        // What cannot be used is refused rather than saved broken.
+        assert_eq!(WebEngine::build("", "A", "https://a.com/?q={query}").unwrap_err(), EngineError::Keyword);
+        assert_eq!(WebEngine::build("two words", "A", "https://a.com/?q={query}").unwrap_err(), EngineError::Keyword);
+        assert_eq!(WebEngine::build(":x", "A", "https://a.com/?q={query}").unwrap_err(), EngineError::Keyword);
+        assert_eq!(WebEngine::build("@x", "A", "https://a.com/?q={query}").unwrap_err(), EngineError::Keyword);
+        assert_eq!(WebEngine::build("gh", "A", "github.com/search?q={query}").unwrap_err(), EngineError::Address);
+        assert_eq!(WebEngine::build("gh", "A", "javascript:alert(1)").unwrap_err(), EngineError::Address);
+        assert_eq!(WebEngine::build("gh", "A", "https://a.com/?q={query} x").unwrap_err(), EngineError::Address);
+        assert_eq!(WebEngine { keyword: "bad".into(), name: String::new(), url: "file:///x".into() }.link("a"), None);
+        let long = WebEngine::build("gh", &"n".repeat(80), "https://github.com/search?q={query}").unwrap();
+        assert_eq!(long.name.chars().count(), 40);
     }
     #[test]
     fn signs_lead_to_their_own_modes() {

@@ -208,7 +208,7 @@ fn todo_hits(st: &State, q: &str) -> Vec<Hit> {
         } else if t.day == today.add(1) {
             tr("Tomorrow").to_string()
         } else {
-            smooth_core::i18n::long_date(t.day)
+            st.date_pattern(t.day).unwrap_or_else(|| smooth_core::i18n::long_date(t.day))
         };
         let sub = if t.done { format!("{} · {}", tr("Done"), when) } else { when };
         let icon = IconRef::Glyph(if t.done { g::CHECK } else { g::TODO });
@@ -394,8 +394,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
-    if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+    // Web searches the user set up: `gh rust`, `哔哩哔哩 原神`. Nothing is built in; the list is in Settings.
+    if let Some((name, url)) = search::engine(q, &st.cfg.search.engines) {
+        let title = format!("{}: {}", name, words[1..].join(" "));
+        v.push(hit(&title, &sites::host_of(&url), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     // Trigger aliases of the quick-launch tiles: `@rs` (or just `rs`) puts the tile first.
     let qn = q.to_lowercase();
@@ -524,7 +526,6 @@ mod tests {
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
-        assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
@@ -724,6 +725,31 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn own_web_engines_come_from_the_settings_and_none_are_built_in() {
+        let mut st = state();
+        // With nothing set up, `yt lofi` is just words for the default engine, not YouTube.
+        let rows = results(&st, "yt lofi beats");
+        assert!(rows.iter().all(|h| h.title != "YouTube: lofi beats"), "{:?}", rows.iter().map(|h| &h.title).collect::<Vec<_>>());
+        assert!(rows.iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("yt%20lofi%20beats"))));
+        // Engines the user adds in Settings get their row, ahead of the default search row.
+        st.cfg.search.engines = vec![
+            smooth_core::search::WebEngine::build("gh", "GitHub", "https://github.com/search?q={query}").unwrap(),
+            smooth_core::search::WebEngine::build("哔哩哔哩", "", "https://search.bilibili.com/all?keyword=%s").unwrap(),
+        ];
+        let gh = results(&st, "gh rust");
+        let top = gh.iter().find(|h| h.kind == "Web" && h.title.starts_with("GitHub:")).expect("engine row");
+        assert_eq!(top.title, "GitHub: rust");
+        assert_eq!(top.sub, "github.com");
+        assert!(matches!(&top.act, Act::Url(u) if u == "https://github.com/search?q=rust"));
+        assert_eq!(gh[0].title, "GitHub: rust");
+        let bili = results(&st, "哔哩哔哩 原神 视频");
+        assert!(bili.iter().any(|h| h.title == "哔哩哔哩: 原神 视频" && matches!(&h.act, Act::Url(u) if u.starts_with("https://search.bilibili.com/all?keyword=%E5%8E%9F"))));
+        // The keyword alone still finds the site shelf, not an empty engine search.
+        assert_eq!(results(&st, "gh")[0].title, "GitHub");
+        // And a word that is not a keyword searches the default engine.
+        assert!(results(&st, "git rust").iter().any(|h| h.kind == "Web" && h.title == "git rust"));
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

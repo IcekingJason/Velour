@@ -72,8 +72,9 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
-    /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
-    Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
+    /// A small picture of the desktop, its colour (automatic), Monet's colour and six-colour palette from it, and
+    /// blurred ones for glass, by screen.
+    Wallpaper(Pixels, Option<Color>, Option<smooth_core::color::Monet>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
@@ -304,43 +305,26 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-/// Files for Start: Everything first when it can answer, the index Windows keeps otherwise.
+/// Files for Start, from the indexer the settings picked (`[search] indexer`). When that one is not registered or
+/// cannot answer (not installed, not running, too slow), the Windows index is asked instead.
 /// `only`: the words came after `+`, so no letter limit applies and the list is all files.
-pub fn files(link: &Link, query: String, only: bool, everything: bool) {
+pub fn files(link: &Link, query: String, only: bool, indexer: String) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        if everything {
-            match os::everything::search(&query, MAX, false) {
-                os::everything::Outcome::Hits(hits) => {
-                    if current() {
-                        link.send(Msg::Files(query, only, hits));
-                    }
-                    return;
-                }
-                // Everything runs and has nothing: the Windows index would not either.
-                os::everything::Outcome::None => {
-                    if current() {
-                        link.send(Msg::Files(query, only, vec![]));
-                    }
-                    return;
-                }
-                os::everything::Outcome::Unavailable => {}
+        let mut emit = |hits: Vec<os::files::Hit>| {
+            if current() {
+                link.send(Msg::Files(query.clone(), only, hits));
             }
-        }
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), only, hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, only, hits));
-            }
+        };
+        let chosen = os::indexer::get(&indexer).filter(|p| p.available());
+        let answered = chosen.is_some_and(|p| !matches!(p.stream(&query, MAX, &mut emit), os::indexer::Outcome::Unavailable));
+        if !answered {
+            // Windows' own index is always there to fall back on.
+            let _ = os::indexer::windows().stream(&query, MAX, &mut emit);
         }
     });
 }
@@ -466,6 +450,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// OpenCode keeps an OpenCode Go key or sign-in on this PC.
+    pub opencode_go: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -506,7 +492,14 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let go = os::opencode::login();
+        let opencode_go = go.is_some();
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, opencode_go, own: vec![] };
+        if cfg.opencode_go {
+            if let Some(go) = &go {
+                all.extend(opencode_go_plans(go, os::util::now()));
+            }
+        }
         if cfg.t3 {
             all.extend(t3);
         }
@@ -531,6 +524,40 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             link.send(Msg::Limits(all, found));
         }
     });
+}
+/// Ask OpenCode Go for its limits: the Console sign-in first, then each API key OpenCode keeps.
+/// Every request is a plain GET; a key that OpenCode refuses (401) or a plan without Go (403) just gives nothing.
+fn opencode_go_plans(login: &os::opencode::Login, now: i64) -> Vec<Plan> {
+    let get = |url: &str, headers: &[(&str, &str)]| os::web::request("GET", url, headers, None, 64 << 10, &[], 4000, 8000, |_| {}).ok().filter(|r| r.status == 200).map(|r| r.text());
+    if let Some(c) = &login.console {
+        let url = format!("{}/api/go/status", if c.server.is_empty() { os::opencode::CONSOLE } else { c.server.trim_end_matches('/') });
+        let bearer = format!("Bearer {}", c.token);
+        let mut headers = vec![("Authorization", bearer.as_str()), ("Accept", "application/json")];
+        if !c.org.is_empty() {
+            headers.push(("x-org-id", c.org.as_str()));
+        }
+        if let Some(plan) = get(&url, &headers).and_then(|t| usage::opencode_go_console(&t, now)) {
+            return vec![plan];
+        }
+    }
+    let mut out: Vec<Plan> = vec![];
+    for k in &login.keys {
+        let bearer = format!("Bearer {}", k.key);
+        let Some(mut plan) = get(os::opencode::USAGE, &[("Authorization", bearer.as_str()), ("Accept", "application/json")]).and_then(|t| usage::opencode_go(&t, now)) else { continue };
+        let n = out.len() + 1;
+        if n > 1 {
+            plan.id = format!("opencode-go#{n}");
+        }
+        let label = k.label.trim();
+        let unnamed = ["", "OpenCode Go", "OpenCode", "API key", "default"].iter().any(|g| g.eq_ignore_ascii_case(label));
+        if !unnamed {
+            plan.name = label.to_string();
+        } else if n > 1 {
+            plan.name = format!("OpenCode Go {n}");
+        }
+        out.push(plan);
+    }
+    out
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
@@ -595,7 +622,9 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
-        let accent = smooth_core::color::accent(&small.rgba());
+        let pixels = small.rgba();
+        let accent = smooth_core::color::accent(&pixels);
+        let monet = smooth_core::color::monet(&pixels);
         let blurred = screens
             .into_iter()
             .map(|(id, x, y, w, h)| {
@@ -604,7 +633,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+        link.send(Msg::Wallpaper(small, accent, monet, blurred));
     });
 }
 

@@ -235,6 +235,9 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// How dates are written in the bar and the panels, in the tokens of `i18n::format_date` (`yyyy-MM-dd`, `ddd d MMM`).
+    /// Empty follows the interface language.
+    pub date_format: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -247,6 +250,9 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Only with floating panels: Start, Home, search and the others open over the middle of the bar instead of over
+    /// the island that was clicked.
+    pub floating_center: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -314,8 +320,11 @@ pub struct SearchCfg {
     pub all_apps: bool,
     /// Ask Bing for what people type after `:`.
     pub suggest: bool,
-    /// Everything (es.exe or its DLL) finds files when it is installed, ahead of the Windows index.
-    pub everything: bool,
+    /// Id of the file indexer asked first: `windows` (the built-in index), or a registered one such as
+    /// `everything` or `arke`. Unknown ids and indexers that cannot answer fall back to Windows.
+    pub indexer: String,
+    /// Web searches of the user's own (`gh rust`, `哔哩哔哩 原神`): keyword and address format. Empty by default.
+    pub engines: Vec<crate::search::WebEngine>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -354,6 +363,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Ask OpenCode Go for the limits of the key or sign-in OpenCode keeps on this PC.
+    pub opencode_go: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -394,6 +405,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            date_format: String::new(),
         }
     }
 }
@@ -406,6 +418,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            floating_center: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -433,7 +446,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, suggest: true, everything: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, suggest: true, indexer: "windows".into(), engines: vec![] }
     }
 }
 impl Default for Alerts {
@@ -454,7 +467,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, opencode_go: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -486,13 +499,26 @@ impl Config {
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
+        /// `[search]`, plus the switch older versions wrote: `everything = true` chose Everything as the indexer.
+        fn section_search(t: &toml::Table) -> SearchCfg {
+            let raw = t.get("search").and_then(|v| v.as_table());
+            let mut search: SearchCfg = section(t, "search");
+            if let Some(table) = raw {
+                if table.get("indexer").is_none() {
+                    if let Some(true) = table.get("everything").and_then(|v| v.as_bool()) {
+                        search.indexer = "everything".into();
+                    }
+                }
+            }
+            search
+        }
         let mut c = Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
-            search: section(&t, "search"),
+            search: section_search(&t),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
@@ -525,11 +551,22 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
-        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
+        if !matches!(self.look.accent.as_str(), "" | "windows" | "monet") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        // A date pattern is one short line: control characters have no place in it, and it is not a paragraph.
+        self.look.date_format = self.look.date_format.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_string();
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        if self.search.indexer.trim().is_empty() {
+            self.search.indexer = "windows".into();
+        }
+        self.search.engines.retain(|e| !e.keyword.trim().is_empty() && !e.url.trim().is_empty());
+        for e in &mut self.search.engines {
+            e.keyword = e.keyword.trim().to_string();
+            e.url = e.url.trim().to_string();
+            e.name = e.name.trim().to_string();
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -587,7 +624,31 @@ mod tests {
         assert!(text.contains("\"notepad\""), "{text}");
         assert_eq!(Config::parse(&text).bar.start_pins, c.bar.start_pins);
         assert_eq!(Config::parse("[uapi]\nkey = \"k\"\n").uapi.key, "k");
-        assert!(Config::default().search.suggest && Config::default().search.everything);
+        assert!(Config::default().search.suggest);
+    }
+
+    #[test]
+    fn the_indexer_is_windows_unless_chosen_and_old_switches_still_count() {
+        let d = Config::default();
+        assert_eq!(d.search.indexer, "windows");
+        assert!(d.search.engines.is_empty(), "no web engine is built in");
+        // Settings saved before indexers wrote `everything = true/false`.
+        assert_eq!(Config::parse("[search]\neverything = true\n").search.indexer, "everything");
+        assert_eq!(Config::parse("[search]\neverything = false\n").search.indexer, "windows");
+        // A newer choice is never overridden by the old key left in a hand-edited file.
+        assert_eq!(Config::parse("[search]\neverything = true\nindexer = \"arke\"\n").search.indexer, "arke");
+        assert_eq!(Config::parse("[search]\nindexer = \"anything\"\n").search.indexer, "anything");
+        assert_eq!(Config::parse("[search]\nindexer = \"  \"\n").search.indexer, "windows");
+        // Own web engines round-trip, and broken halves are dropped.
+        let mut c = Config::default();
+        c.search.engines.push(crate::search::WebEngine { keyword: "gh".into(), name: "GitHub".into(), url: "https://github.com/search?q={query}".into() });
+        c.search.engines.push(crate::search::WebEngine { keyword: "哔哩哔哩".into(), name: String::new(), url: "https://search.bilibili.com/all?keyword=%s".into() });
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[[search.engines]]") && text.contains("keyword = \"gh\""), "{text}");
+        assert_eq!(Config::parse(&text).search, c.search);
+        let broken = Config::parse("[search]\nengines = [{ keyword = \" \", url = \"https://x\" }, { keyword = \"gh\", url = \"https://x/?q={query}\" }]\n");
+        assert_eq!(broken.search.engines.len(), 1);
+        assert_eq!(broken.search.engines[0].keyword, "gh");
     }
 
     #[test]
@@ -658,5 +719,20 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn date_format_monet_and_centred_floating_panels_are_settings() {
+        let d = Config::default();
+        assert_eq!(d.look.date_format, "");
+        assert!(!d.bar.floating_center);
+        let c = Config::parse("[look]\ndate_format = \"yyyy-MM-dd\"\naccent = \"monet\"\n[bar]\nfloating_panels = true\nfloating_center = true\n");
+        assert_eq!((c.look.date_format.as_str(), c.look.accent.as_str(), c.bar.floating_center), ("yyyy-MM-dd", "monet", true));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // A pasted paragraph or line breaks do not become a date pattern; 64 characters is the most kept.
+        let long = "y".repeat(100);
+        let c = Config::parse(&format!("[look]\ndate_format = \"{long}\\n\\t d\"\n"));
+        assert_eq!(c.look.date_format.chars().count(), 64);
+        let c = Config::parse("[look]\ndate_format = \"  d MMM  \"\n");
+        assert_eq!(c.look.date_format, "d MMM");
     }
 }

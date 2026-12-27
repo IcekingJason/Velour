@@ -50,7 +50,7 @@ results when something is typed.
 
   | Tile | Keys | What it does |
   | --- | --- | --- |
-  | Files | `+` | puts `+` into the box: files only through Everything or the Windows index |
+  | Files | `+` | puts `+` into the box: files only through the chosen indexer (Windows index by default, Everything, Arke) |
   | Web | `:` | puts `:` into the box: web search with Bing suggestions |
   | PowerShell | `>` | puts `>` into the box: run a command and copy its output |
   | Calculator | `=` | puts `=` into the box: SuperDuperUltraLauncher's `=` calculator mode (`=2+2*3`, `=sqrt(16)`) |
@@ -93,7 +93,7 @@ Where search lives, if you want to change it:
 | `crates/shell/src/views/start.rs` | Start: grid, recent files, all apps, the box that opens Search |
 | `crates/shell/src/views/bar.rs` | The Search island on the bar |
 | `crates/shell/src/input.rs`, `jobs.rs`, `app.rs` | Typing and keys, delayed jobs (files, suggestions, preview), state handling |
-| `crates/platform/src/everything.rs`, `files.rs`, `web.rs`, `uapi.rs` | Everything and the Windows index, HTTP, uAPI |
+| `crates/platform/src/indexer.rs`, `arke.rs`, `everything.rs`, `files.rs`, `web.rs`, `uapi.rs` | Registered file indexers (Arke, Everything, Windows), HTTP, uAPI |
 
 ### Quick-launch grid in Start
 
@@ -123,7 +123,7 @@ Old configs with `start_pins = ["notepad", "steam:10"]` still load: a bare strin
 | Typed | What happens |
 | --- | --- |
 | `> Get-Date` | Runs the command in Windows PowerShell (hidden, profile skipped, 10 s limit) and shows what it printed in a panel. Enter or the Copy button copies the output; *Run again* repeats it. The command itself can be copied from its line. |
-| `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). Needs Everything or the Windows index. |
+| `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). Needs the chosen indexer or the Windows index. |
 | `:rust` | Web mode: Bing's suggestions above the direct search row. Enter searches the chosen suggestion. |
 | `=2+2*3` | Calculator mode (SuperDuperUltraLauncher's `=`): one result row, Enter copies the number. `=sqrt(16)`, `=pi*2`, `=15% of 80` work too; a slip like `=nope` or `=1/0` falls back to ordinary search. Without `=` a sum typed into the box still shows its result among the rows, as before. |
 | `@alias` | The pinned tile with that alias first. |
@@ -141,13 +141,61 @@ row instead of a bare address row. Sites are in `crates/core/src/sites.rs`, test
 copy (Enter). `10 km` alone lists the common units of that measure. Bytes count 1024 (as Explorer does), bits 1000.
 `crates/core/src/units.rs`, tested.
 
-### Files through Everything
+### File search indexers (switchable, registered)
 
-When Everything (voidtools) is installed and running, file search asks it first: `Everything64.dll` from beside the
-program or from the Everything folder, otherwise `es.exe` (UTF-8 export file, 800 ms limit, fuzzy `*` fallback and
-neighbour swaps). System places (`Windows`, `AppData`, `$Recycle.Bin`, WindowsApps, System Volume Information) and
-hidden/system files are left out. When Everything is not there, the Windows index is asked as before. The switch is
-*Settings → Search → Use Everything*. `crates/platform/src/everything.rs`.
+File search asks a **registered indexer** by name. `crates/platform/src/indexer.rs` holds the `FileIndexer` trait
+(`id`, `name`, `available`, `search`, optional streaming `stream`), the registry (`all`, `get`, `register`,
+`windows`) and three built-in providers:
+
+| id | Provider | What it is |
+| --- | --- | --- |
+| `windows` | `crates/platform/src/files.rs` | **The default.** Windows' own index (Windows Search): the user's profile first, then the other fixed disks for those who let Windows index more. Nothing to install, and what `+report` uses out of the box. |
+| `everything` | `crates/platform/src/everything.rs` | Everything (voidtools), when installed: `Everything64.dll` from beside the program or from the Everything folder, otherwise `es.exe` (UTF-8 export file, 800 ms limit, fuzzy `*` fallback and neighbour swaps). |
+| `arke` | `crates/platform/src/arke.rs` | [Arke](https://github.com/Koimsurai/Arke)'s integration API: `arke.exe --api -` with `{"v":1,"cmd":"search","query":"…","limit":N}` (4 s limit, one JSON line on standard output). Needs a running Arke with *Settings → Search → This PC* on and its first index built; otherwise it answers `unavailable`. `arke.exe` is looked for in `ARKE_EXE`, beside Smooth, `vendor\arke`, `C:\Program Files\Arke`, `%LOCALAPPDATA%\Programs\Arke` and `PATH`. |
+
+All return `Hit { name, path, folder }`; system places (`Windows`, `AppData`, `$Recycle.Bin`, WindowsApps, System
+Volume Information) and hidden/system files are left out. Whatever the settings picked is asked first, and when it is
+not installed, not running, too slow or refuses the query, the **Windows index is used instead**. Nothing is lost when
+Everything or Arke is closed.
+
+The switch is *Settings → Start and search → Find files with*, and in `config.toml`:
+
+```toml
+[search]
+indexer = "windows"   # or "everything" or "arke"
+```
+
+Old configs with `everything = true` keep using Everything (migrated on load); fresh configs default to `windows`.
+Unknown ids fall back to `windows` at startup. To add a provider of one's own, implement `FileIndexer` in
+`crates/platform` (or anywhere that can reach the platform crate) and call `smooth_platform::indexer::register` with a
+`'static` value; it then appears in Settings and can be selected by its `id` without touching the shell. No list of
+providers is hard-coded in the interface.
+
+### Web engines of the user's own
+
+The web shortcuts that used to be compiled in (`yt`, `gh`, `wiki`, `maps`, `so`, `crates`) are **gone**. Additional
+search engines are data the user adds in *Settings → Start and search → Own search engines*: a keyword, an optional
+name, and an address format in which `{query}` (or `{q}` / `%s`) stands where the encoded words go. Typing
+`<keyword> <words>` then offers a row that opens that address; keywords work in any script and ignore ASCII case.
+Nothing is built in; a fresh config has no engines.
+
+```toml
+[search]
+engine = "google"     # the default search row (Google, DuckDuckGo, Bing, Brave) stays a choice
+
+[[search.engines]]
+keyword = "gh"
+name = "GitHub"
+url = "https://github.com/search?q={query}"
+
+[[search.engines]]
+keyword = "哔哩哔哩"
+url = "https://search.bilibili.com/all?keyword=%s"
+```
+
+Keywords cannot contain spaces or start with `+ : > = @` (search keeps those signs for its own modes), and the address
+must start with `http://` or `https://`. `crates/core/src/search.rs` (`WebEngine`, `engine`), fields in the same
+Settings page; the shell tests check that no engine is built in.
 
 ### Search experience
 
@@ -156,6 +204,60 @@ hidden/system files are left out. When Everything is not there, the Windows inde
   once the page answers (3 s limit, UTF-8/UTF-16/GBK tolerant). `crates/core/src/page.rs` holds the parsers.
 - Clearer rows: sites, conversions, pinned tiles, suggestions and files each carry their own kind label; everything
   still sorts by one score, so the best answer stays first.
+
+### Clipboard history in the Search panel's clothes
+
+The Win+V page (`crates/shell/src/views/clips.rs`) is now a compact single column like the Search panel, not an 800 px
+list with a side preview: 500 px wide, a rounded search field with accent ring and clear button, quiet sort chips
+(All / Pictures / Texts / Files) with the clear button on the right, rows 46 px high in one column (Pictures included —
+no separate grid), and at most six rows plus the chosen one's drawer before the list scrolls. A row has the same soft
+tinted sign tile as Search, the title with the typed letters lit in the kind's colour, a line with when and what it is,
+and a kind chip (`Text`, `Web`, `Picture`, `Screenshot`, `File`, `Code`) with a pin when kept. The chosen row opens an
+inline drawer inside its card: a 34 px thumbnail for a picture and action pills (`Only copy`, `Open link` / `Draw on it` /
+`Show in folder`, `Keep`/`Unpin`, `Delete`); what does not fit goes behind `⋯` and into the same right-click
+`Menu::Stash`. The footer carries the keys (`Enter` Paste, `Ctrl+Enter` Only copy, `Ctrl+P` Keep/Unpin, `Del` Delete,
+`Esc` Close). Kept items still stand under *Kept*, the rest under *Recent*; the drawer pills, chips and title highlight
+share the Search panel's helpers (`views/search.rs`: `tint_color`, `soft`, `chip`, `title_matched`, `fit_pills`,
+`draw_pills`). The grid keyboard navigation is gone with the grid: ↑/↓ move by one, Page Up/Down by six, Ctrl+Tab
+cycles the sorts, and hovering a row selects it as before.
+
+### Appearance: custom date format, Monet accent
+
+- **Date format**: *Settings → Appearance → Date and time → Date format* (`[look] date_format`, empty by default) takes a
+  short pattern; a preview of today under the field follows it as it is typed. Tokens follow the usual custom date
+  formats: `yyyy`/`yy`, `MMMM`/`MMM`/`MM`/`M`, `dddd`/`ddd`/`dd`/`d`; `'…'` keeps text literally, `''` is a quote and `\`
+  escapes the next character. Names come from the interface language. It is used for the bar's date (and its tooltip),
+  the Home header, calendar day labels, dates in search rows, the screen-time day and the `State::date_pattern` helper;
+  empty keeps the old localized forms. `i18n::format_date` in `crates/core/src/i18n.rs`, clamped to 64 characters and
+  stripped of control characters by `Config::repair`.
+- **Monet accent**: the accent swatches gain a sixth-colour gradient circle (`[look] accent = "monet"`). `color::monet` in
+  `crates/shapes/src/color.rs` sorts the wallpaper's pixels into the six 60° families of the hue wheel, averages each
+  family's colour (the six-colour palette), and blends the present families by a weighted circular mean of hue, saturation
+  and lightness into one readable, vivid accent; families the image lacks get quiet shades a sixth of the wheel away from
+  it, leaned towards the accent. A grey wallpaper has no palette and falls back to the plain automatic colour. The
+  wallpaper worker computes it beside the classic accent (`jobs::wallpaper`, `Msg::Wallpaper`) and `App::look` uses it
+  when `accent = "monet"`; the selected swatch shows the six palette colours as a horizontal gradient.
+- **Centred floating panels**: *Settings → Bar* now has **Keep floating panels centred** (`[bar] floating_center`,
+  default off) which appears once *Floating panels* is on. It keeps Start, Home, Search, quick settings and the other
+  floating panels over the middle of the bar (`layout::centered_popover`) instead of over the island that opened them,
+  while the bar's icons still stay in place; the pop-in grows from where the panel sits.
+
+### OpenCode Go limits
+
+OpenCode Go's limits live on OpenCode's servers, so Smooth asks for them when the AI limits refresh (every minute while
+the island is on the bar, every ten without it):
+
+- The login is the one OpenCode keeps on this PC. OpenCode 2's `opencode.db` (`credential` table, opened read-only)
+  gives the active `opencode-go` API key, the legacy `opencode` API key when there is no `opencode-go` one, or an
+  unexpired Console OAuth sign-in under `opencode`; the older `auth.json` is read when the database has none.
+- An API key calls `https://opencode.ai/zen/go/v1/usage`; a Console sign-in calls `<console>/api/go/status` with its
+  `x-org-id` header. A key without Go (403) or a refused key (401) simply produces no account.
+- Each account has three windows: rolling five hours (Session), weekly (Week) and monthly (Month). They are read by
+  `usage::opencode_go` and `usage::opencode_go_console` in `crates/core/src/usage.rs`; credentials come from
+  `crates/platform/src/opencode.rs`; the refresh is `jobs::opencode_go_plans` in `crates/shell/src/jobs.rs`.
+- The switch is *Settings → AI limits → OpenCode Go* (`[ai] opencode_go`, on by default). With no login found the row
+  says where to sign in.
+- `cargo run -p smooth-platform --example probe -- opencode-go` shows what Smooth found and asks, without printing the key.
 
 ### Plug-in modules and uAPI (scaffold only)
 
@@ -219,11 +321,16 @@ Probe the platform pieces without the interface:
 
 ```
 cargo run -p smooth-platform --example probe -- everything report
+cargo run -p smooth-platform --example probe -- indexer arke report
+cargo run -p smooth-platform --example probe -- indexer windows report
 cargo run -p smooth-platform --example probe -- uapi
 cargo run -p smooth-platform --example probe -- suggest rust
 cargo run -p smooth-platform --example probe -- preview https://www.rust-lang.org
 cargo run -p smooth-platform --example probe -- ps Write-Output hello
 ```
+
+Views with settings tried out: `target\fast\smooth.exe --render settings-look out.png wall=docs/images/dark.jpg
+accent=monet date=yyyy-MM-dd`, `--render settings-bar out.png floating`, `--render clips out.png`.
 
 ## Size, memory and processor
 

@@ -115,6 +115,72 @@ const NEW_TEXTS = [
   { en: 'Music, timer, calendar', zhCn: '音乐、计时器、日历', zhTw: '音樂、計時器、日曆' },
   { en: 'Start a focus session', zhCn: '开始一次专注', zhTw: '開始一次專注' },
   { en: "Smooth's settings", zhCn: 'Smooth 的设置', zhTw: 'Smooth 的設定' },
+  // Pluggable file indexers (Windows, Everything, Arke) and web engines of the user's own.
+  { en: 'Find files with', zhCn: '文件搜索方式', zhTw: '檔案搜尋方式' },
+  {
+    en: 'Searches the whole disk through Everything; needs Everything installed and running',
+    zhCn: '通过 Everything 搜索整个磁盘；需要安装并运行 Everything',
+    zhTw: '透過 Everything 搜尋整個磁碟；需要安裝並執行 Everything',
+  },
+  {
+    en: 'Everything was not found on this computer; the Windows index is used instead',
+    zhCn: '此电脑上未找到 Everything；将改用 Windows 索引',
+    zhTw: '此電腦上找不到 Everything；將改用 Windows 索引',
+  },
+  {
+    en: 'Asks Arke through its integration API; needs Arke running with whole-computer search on',
+    zhCn: '通过 Arke 的集成 API 查询；需要 Arke 正在运行并开启全盘搜索',
+    zhTw: '透過 Arke 的整合 API 查詢；需要 Arke 正在執行並開啟全盤搜尋',
+  },
+  {
+    en: 'Arke was not found on this computer; the Windows index is used instead',
+    zhCn: '此电脑上未找到 Arke；将改用 Windows 索引',
+    zhTw: '此電腦上找不到 Arke；將改用 Windows 索引',
+  },
+  { en: 'Own search engines', zhCn: '自定义搜索引擎', zhTw: '自訂搜尋引擎' },
+  { en: 'Keyword', zhCn: '关键词', zhTw: '關鍵字' },
+  { en: 'First word to type, e.g. gh', zhCn: '输入的第一个词，例如 gh', zhTw: '輸入的第一個詞，例如 gh' },
+  { en: 'Name', zhCn: '名称', zhTw: '名稱' },
+  { en: 'Shown on the row; empty uses the keyword', zhCn: '显示在结果行上；留空则使用关键词', zhTw: '顯示在結果列上；留空則使用關鍵字' },
+  { en: 'Address', zhCn: '地址', zhTw: '位址' },
+  { en: 'Words go where {query} or %s stands', zhCn: '搜索词会替换 {query} 或 %s', zhTw: '搜尋詞會取代 {query} 或 %s' },
+  {
+    en: 'Type the keyword, a space, then the words: “gh rust”. Fill keyword and address, then press Enter.',
+    zhCn: '输入关键词、空格，再输入内容，例如“gh rust”。填好关键词和地址后按回车添加。',
+    zhTw: '輸入關鍵字、空格，再輸入內容，例如「gh rust」。填好關鍵字和位址後按 Enter 新增。',
+  },
+  { en: 'That keyword is already in use', zhCn: '该关键词已被使用', zhTw: '該關鍵字已被使用' },
+  {
+    en: 'The keyword must be one word and cannot start with a sign like + or :',
+    zhCn: '关键词必须是一个词，且不能以 + 或 : 这类符号开头',
+    zhTw: '關鍵字必須是一個詞，且不能以 + 或 : 這類符號開頭',
+  },
+  { en: 'The address must start with http:// or https://', zhCn: '地址必须以 http:// 或 https:// 开头', zhTw: '位址必須以 http:// 或 https:// 開頭' },
+  { en: 'Type a sum to calculate it, “timer 10” to start a timer.', zhCn: '输入算式即可计算，输入“计时 10”可启动计时器。', zhTw: '輸入算式即可計算，輸入「計時 10」可啟動計時器。' },
+  { en: 'Windows index, Everything or Arke', zhCn: 'Windows 索引、Everything 或 Arke', zhTw: 'Windows 索引、Everything 或 Arke' },
+  {
+    en: 'Files appear on their own while typing, and after “+” only files',
+    zhCn: '输入时会自动显示文件；输入“+”后只显示文件',
+    zhTw: '輸入時會自動顯示檔案；輸入「+」後只顯示檔案',
+  },
+  // OpenCode Go limits, asked through the key or sign-in OpenCode keeps on this PC.
+  { en: 'Asks OpenCode for your limits with the key on this PC', zhCn: '使用保存在本机的密钥向 OpenCode 查询额度', zhTw: '使用儲存在本機的金鑰向 OpenCode 查詢額度' },
+  { en: 'Not found. Sign in to OpenCode Go to see its limits', zhCn: '未找到。登录 OpenCode Go 后即可查看额度', zhTw: '未找到。登入 OpenCode Go 後即可查看額度' },
+  // Appearance: Monet accent from six colour families, custom date patterns, centred floating panels, new clipboard page.
+  { en: 'Automatic; Monet blends six colours', zhCn: '自动跟随壁纸；莫奈混合六种主色', zhTw: '自動跟隨桌布；莫奈混合六種主色' },
+  { en: 'Monet', zhCn: '莫奈', zhTw: '莫奈' },
+  { en: 'Date format', zhCn: '日期格式', zhTw: '日期格式' },
+  {
+    en: 'Empty follows the language; tokens yyyy, MMM, dd, dddd',
+    zhCn: '留空则跟随界面语言；可用 yyyy、MMM、dd、dddd 等格式符',
+    zhTw: '留空則跟隨介面語言；可用 yyyy、MMM、dd、dddd 等格式符',
+  },
+  { en: 'Keep floating panels centred', zhCn: '浮动面板保持居中', zhTw: '浮動面板保持置中' },
+  {
+    en: 'Start, Home, search and the others open over the middle of the bar',
+    zhCn: '开始菜单、主页、搜索等面板在任务栏正中上方打开',
+    zhTw: '開始功能表、首頁、搜尋等面板在工作列正中央上方開啟',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

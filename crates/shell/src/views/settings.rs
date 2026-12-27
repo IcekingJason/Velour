@@ -229,6 +229,15 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.section(tr("Date and time"));
+            l.field(tr("Date format"), tr("Empty follows the language; tokens yyyy, MMM, dd, dddd"), Field::DateFormat, "yyyy-MM-dd");
+            let pattern = st.draft(Field::DateFormat).trim();
+            let sample = if pattern.is_empty() {
+                smooth_core::i18n::capital(&smooth_core::i18n::long_date(st.today()))
+            } else {
+                smooth_core::i18n::format_date(st.today(), pattern)
+            };
+            l.note(&format!("{}: {sample}", tr("Today")));
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
@@ -250,6 +259,14 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            if cfg.bar.floating_panels {
+                l.toggle(
+                    tr("Keep floating panels centred"),
+                    tr("Start, Home, search and the others open over the middle of the bar"),
+                    cfg.bar.floating_center,
+                    |c| c.bar.floating_center ^= true,
+                );
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),
@@ -305,14 +322,41 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
-            l.toggle(tr("Use Everything"), tr("When Everything is installed, it searches the whole disk; “+” asks for files only"), cfg.search.everything, |c| c.search.everything ^= true);
+            l.toggle(tr("Find files"), tr("Files appear on their own while typing, and after “+” only files"), cfg.search.files, |c| c.search.files ^= true);
+            // File indexers are registered in `smooth_platform::indexer`; the ones that can be used here are listed.
+            let indexers = smooth_platform::indexer::all();
+            let current = indexers.iter().find(|p| p.id() == cfg.search.indexer).copied();
+            let sub = match current.map(|p| p.id()) {
+                Some("everything") if current.is_some_and(|p| p.available()) => tr("Searches the whole disk through Everything; needs Everything installed and running"),
+                Some("everything") => tr("Everything was not found on this computer; the Windows index is used instead"),
+                Some("arke") if current.is_some_and(|p| p.available()) => tr("Asks Arke through its integration API; needs Arke running with whole-computer search on"),
+                Some("arke") => tr("Arke was not found on this computer; the Windows index is used instead"),
+                _ => tr("Uses the index Windows already keeps"),
+            };
+            let choices: Vec<(String, bool, Act)> = indexers
+                .iter()
+                .map(|p| {
+                    let id = p.id();
+                    (p.name().to_string(), cfg.search.indexer == id, Act::Set(Rc::new(move |c: &mut Config| c.search.indexer = id.to_string()) as Change))
+                })
+                .collect();
+            l.choose(tr("Find files with"), sub, &choices);
             l.toggle(tr("Web suggestions"), tr("After “:” Bing says what people type next"), cfg.search.suggest, |c| c.search.suggest ^= true);
+            l.section(tr("Own search engines"));
+            for e in &cfg.search.engines {
+                let key = e.keyword.clone();
+                let title = if e.name.trim().is_empty() { e.keyword.clone() } else { format!("{} · {}", e.keyword, e.name.trim()) };
+                l.button(&title, &e.url, tr("Remove"), Act::Set(Rc::new(move |c: &mut Config| c.search.engines.retain(|x| x.keyword != key))));
+            }
+            l.field(tr("Keyword"), tr("First word to type, e.g. gh"), Field::EngineKey, "gh");
+            l.field(tr("Name"), tr("Shown on the row; empty uses the keyword"), Field::EngineName, "GitHub");
+            l.field(tr("Address"), tr("Words go where {query} or %s stands"), Field::EngineUrl, "https://…?q={query}");
+            l.note(tr("Type the keyword, a space, then the words: “gh rust”. Fill keyword and address, then press Enter."));
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
-            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer."));
             l.note(tr("Signs: “+” finds files only, “:” asks the web, “>” runs a command in PowerShell, “@alias” opens a pinned tile."));
             l.note(tr("Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate."));
         }
@@ -395,6 +439,11 @@ fn rows(l: &mut List, p: Page) {
             ways.retain(|w| w.1 != Claude::App || st.found.claude);
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            if st.found.opencode_go {
+                l.toggle("OpenCode Go", tr("Asks OpenCode for your limits with the key on this PC"), cfg.ai.opencode_go, |c| c.ai.opencode_go ^= true);
+            } else {
+                l.row("OpenCode Go", tr("Not found. Sign in to OpenCode Go to see its limits"), 0.0);
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -498,9 +547,9 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
+    let Some(q) = l.row(tr("Accent"), tr("Automatic; Monet blends six colours"), 352.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows", "monet", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
@@ -512,7 +561,14 @@ fn accent(l: &mut List) {
         };
         let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if *hex == "monet" {
+            // The palette itself: the wallpaper's six colour families blended into one gradient, the accent in the middle.
+            let stops: Vec<(f32, smooth_core::color::Color)> = st.monet_palette.iter().enumerate().map(|(i, col)| (i as f32 / 5.0, *col)).collect();
+            l.ui.p.fill_gradient(r.inset(1.0, 1.0), 12.0, &stops, true);
+            l.ui.p.stroke(r.inset(1.0, 1.0), 12.0, 1.0, c.line);
+        } else {
+            l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        }
         if !letter.is_empty() {
             l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
         }
@@ -523,6 +579,7 @@ fn accent(l: &mut List) {
         let name = match *hex {
             "" => tr("Automatic"),
             "windows" => tr("As in Windows"),
+            "monet" => tr("Monet"),
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);

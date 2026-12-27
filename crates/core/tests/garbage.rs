@@ -109,6 +109,18 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"2026-12-27T09:17:46.000Z"},"weekly":{"status":"rate-limited","percent":100,"resetsAt":"2026-12-28T00:00:00.000Z"},"monthly":{"status":"ok","percent":50,"resetsAt":"2027-01-26T13:57:59.000Z"}}}"#,
+        ],
+        |t| usage::opencode_go(t, 1_782_290_000).into_iter().for_each(look),
+    );
+    feed(
+        &[
+            r#"{"access":{"endsAt":"2027-01-01T00:00:00.000Z","meters":{"fiveHour":{"limitMicroCents":120000000,"usedMicroCents":30000000,"resetsAt":"2026-12-27T10:00:00.000Z"},"week":{"limitMicroCents":300000000,"usedMicroCents":150000000},"month":{"limitMicroCents":600000000,"usedMicroCents":600000000}}}}"#,
+        ],
+        |t| usage::opencode_go_console(t, 1_782_290_000).into_iter().for_each(look),
+    );
 }
 
 #[test]
@@ -120,7 +132,8 @@ fn typed_text() {
     feed(&["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2", "1,234.5+1,00,000"], |t| drop((calc::eval(t, false).map(calc::show), calc::eval(t, true))));
     feed(&["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"], |t| drop(codes::find(t)));
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
-        let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
+        let engine = search::WebEngine::build("yt", "", "https://example.com/?q={query}").unwrap();
+        let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::engine(t, &[]), search::engine(t, &[engine]), search::as_url(t), search::encode(t));
     });
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {

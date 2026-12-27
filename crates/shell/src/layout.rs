@@ -87,6 +87,11 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// A floating panel of size `s` kept over the middle of the screen's bar, whichever island opened it.
+pub fn centered_popover(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    popover(st, ctx, rect((ctx.w / 2.0).round(), 0.0, 0.0, 0.0), s)
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
@@ -196,6 +201,28 @@ mod tests {
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+        }
+    }
+    #[test]
+    fn a_centred_floating_panel_stays_over_the_middle_whatever_opened_it() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (540.0, 960.0)] {
+            let (ctx, mut st) = screen(w, h);
+            st.cfg.bar.floating_panels = true;
+            st.cfg.bar.floating_center = true;
+            for edge in [Edge::Bottom, Edge::Top] {
+                st.cfg.bar.edge = edge;
+                for size in [(500.0, 572.0), (456.0, 700.0), (800.0, 478.0)] {
+                    let r = centered_popover(&st, ctx, size);
+                    assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?} on {w}x{h}");
+                    // Exactly in the middle where it fits; as near to it as the margins allow where it does not.
+                    let expected = ((w - r.w) / 2.0).round().clamp(MARGIN, (w - r.w - MARGIN).max(MARGIN));
+                    assert!((r.x - expected).abs() <= 1.0, "{r:?} on {w}x{h}");
+                    match edge {
+                        Edge::Bottom => assert_eq!(r.bottom(), h - MARGIN - bar::PILL_H - if st.cfg.bar.magnify { 16.0 } else { 10.0 }),
+                        Edge::Top => assert_eq!(r.y, MARGIN + bar::PILL_H + 16.0),
+                    }
+                }
+            }
         }
     }
     #[test]

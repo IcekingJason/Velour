@@ -5,8 +5,9 @@
 
 > **Fork.** This is [IcekingJason/smooth](https://github.com/IcekingJason/smooth), a fork of
 > [fursonek/smooth](https://github.com/fursonek/smooth) under the same GPL-3.0 licence and the same rule: **no WebView,
-> no browser engine**. It adds a quick-launch grid of mixed tiles with trigger aliases, file search through Everything,
-> web suggestions and page previews, unit conversion, a `=` calculator, PowerShell commands, and a plug-in scaffold
+> no browser engine**. It adds a quick-launch grid of mixed tiles with trigger aliases, file search through switchable
+> indexers (Windows' own by default, Everything and Arke on request), web suggestions and page previews, unit conversion,
+> a `=` calculator, PowerShell commands, and a plug-in scaffold
 > for modules you add yourself (no service content is built in). What changed and how to add a module:
 > [docs/FORK.md](docs/FORK.md).
 
@@ -61,7 +62,8 @@ its file is, or uninstalls it.
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+(every account you use in it), the Claude app, Claude Code, Codex, OpenCode Go (asked with the key OpenCode keeps on this
+PC), or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.

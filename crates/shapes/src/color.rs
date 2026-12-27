@@ -106,6 +106,73 @@ pub fn vivid(c: Color) -> Color {
     let (h, s, l) = c.hsl();
     readable(Color::from_hsl(h, s.clamp(0.55, 0.85), l.clamp(0.58, 0.68)))
 }
+/// What Monet takes from the wallpaper: six colours standing for the six families of the hue wheel, and the one
+/// accent they blend to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Monet {
+    /// Red, yellow, green, cyan, blue and magenta families, in that order.
+    pub palette: [Color; 6],
+    /// The six colours mixed into one accent, ready for dark and light glass.
+    pub accent: Color,
+}
+
+/// Monet: the wallpaper seen as a palette of six hue families, each family's colours averaged, then mixed on the
+/// colour wheel into one soft, vivid accent. Where the classic [`accent`] follows only the hue that covers the most
+/// of the image, this lets the other families pull it their way: blue with pink becomes a violet-leaning blue,
+/// green with autumn orange turns warm — while opposite colours would cancel out in RGB, on the wheel they blend.
+/// `None` for a grey image, like [`accent`].
+pub fn monet(rgba: &[u8]) -> Option<Monet> {
+    // Red (345°–45°)? No: six even families, 0°–60° red to yellow, and so on; a hue sits in the one it starts in.
+    let mut w = [0f32; 6];
+    let mut sum = [(0f32, 0f32, 0f32); 6];
+    let mut n = 0f32;
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        let c = Color { r: p[0] as f32 / 255.0, g: p[1] as f32 / 255.0, b: p[2] as f32 / 255.0, a: 1.0 };
+        let (h, s, l) = c.hsl();
+        n += 1.0;
+        let k = s * (1.0 - (2.0 * l - 1.0).abs()).powf(0.7);
+        if k < 0.06 {
+            continue;
+        }
+        let i = ((h.rem_euclid(360.0)) / 60.0) as usize % 6;
+        w[i] += k;
+        sum[i].0 += c.r * k;
+        sum[i].1 += c.g * k;
+        sum[i].2 += c.b * k;
+    }
+    let total: f32 = w.iter().sum();
+    if total < n * 0.004 || total == 0.0 {
+        return None;
+    }
+    // The blended hue is the weighted mean on the colour wheel: `(cos h, sin h)` added up, not hues averaged.
+    let (mut x, mut y, mut sat, mut lit) = (0f32, 0f32, 0f32, 0f32);
+    let mut families: [Option<Color>; 6] = [None; 6];
+    for i in 0..6 {
+        if w[i] == 0.0 {
+            continue;
+        }
+        let c = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
+        let (h, s, l) = c.hsl();
+        let r = h.to_radians();
+        x += r.cos() * w[i];
+        y += r.sin() * w[i];
+        sat += s * w[i];
+        lit += l * w[i];
+        families[i] = Some(vivid(c));
+    }
+    let hue = y.atan2(x).to_degrees().rem_euclid(360.0);
+    let sat = (sat / total).clamp(0.55, 0.85);
+    let lit = (lit / total).clamp(0.58, 0.68);
+    let accent = readable(Color::from_hsl(hue, sat, lit));
+    // Six colours for the palette: what the image has in each family, and for a family it has not, a quiet shade
+    // of the blended accent a sixth of the wheel away; each leans a little towards the accent so they belong together.
+    let palette = std::array::from_fn(|i| {
+        let c = families[i].unwrap_or_else(|| Color::from_hsl(hue + i as f32 * 60.0 + 30.0, 0.35, 0.66));
+        readable(c.mix(accent, 0.22))
+    });
+    Some(Monet { palette, accent })
+}
+
 /// Same colour, only lighter where it would be lost on dark glass. A grey one stays grey.
 pub fn readable(mut out: Color) -> Color {
     // Blues and violets look darker than their lightness says.
@@ -232,6 +299,32 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn monet_blends_six_hue_families_and_gives_back_six_colours() {
+        let img = |hex: u32, n: usize| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255].repeat(n);
+        // Greys have no colour to take.
+        assert_eq!(monet(&img(0x404040, 100)), None);
+        assert_eq!(monet(&[]), None);
+        // Blue alone: the accent sits in the blue family, and the palette has six opaque colours.
+        let blue = monet(&img(0x3060c0, 500)).unwrap();
+        assert!((180.0..=260.0).contains(&blue.accent.hsl().0), "{:?}", blue.accent.hsl());
+        assert!(blue.accent.contrast(rgb(0x131318)) >= 5.0);
+        assert_eq!(blue.palette.len(), 6);
+        assert!(blue.palette.iter().all(|c| c.a == 1.0));
+        // Pink pulls the blue towards magenta/violet: the mix is no longer just the strongest family.
+        let mut mixed = img(0xd05070, 500);
+        mixed.extend(img(0x3060c0, 500));
+        let both = monet(&mixed).unwrap();
+        assert_ne!(both.accent.hex(), blue.accent.hex());
+        assert!(both.accent.hsl().0 > blue.accent.hsl().0 || both.accent.hsl().0 < 60.0, "blue {:?}, blue+pink {:?}", blue.accent.hsl(), both.accent.hsl());
+        // Same picture, same Monet every time.
+        assert_eq!(monet(&mixed), Some(both));
+        // On light glass the accent is dark enough to read as well.
+        let mut p = Palette::new(false, both.accent, 0.7);
+        assert!(p.accent.contrast(Color::WHITE) >= 4.5);
+        p = Palette::new(true, both.accent, 0.7);
+        assert!(p.on_accent.contrast(p.accent) > 3.0);
     }
     #[test]
     fn text_is_readable_on_every_accent() {

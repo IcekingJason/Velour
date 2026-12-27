@@ -40,6 +40,19 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // Views made with a setting tried out: `accent=monet`, `date=yyyy-MM-dd`.
+        if val("accent") == Some("monet") {
+            st.cfg.look.accent = "monet".into();
+            st.pal = Palette::new(st.pal.dark, st.monet, st.cfg.look.tint);
+        }
+        if let Some(fmt) = val("date") {
+            st.cfg.look.date_format = fmt.into();
+            st.drafts.insert(Field::DateFormat, TextBox::new(fmt));
+        }
+        if has("floating") {
+            st.cfg.bar.floating_panels = true;
+            st.cfg.bar.floating_center = true;
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -701,19 +714,25 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
     }
     if let Some(mut p) = picture {
+        let pixels = p.rgba();
+        if let Some(m) = smooth_core::color::monet(&pixels) {
+            st.monet = m.accent;
+            st.monet_palette = m.palette;
+        }
         match accent {
             Some(a) => {
                 st.accent = a;
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
             None => {
-                st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
+                st.accent = smooth_core::color::accent(&pixels).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    let accent = if st.cfg.look.accent == "monet" { st.monet } else { st.accent };
+    st.pal = Palette::new(dark, accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -859,8 +878,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("opencode-go", "OpenCode Go", "OpenCode", vec![win("", 19.0, 7200, 18000), win("", 43.0, 2 * 86400, 7 * 86400), win("", 4.0, 20 * 86400, 30 * 86400)], 0),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
+    st.found = crate::jobs::Found { t3: Some(2), claude: true, opencode_go: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
