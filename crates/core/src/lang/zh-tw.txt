@@ -622,3 +622,9 @@ Calculator = 計算機
 =2+2*3, sqrt(16) = =2+2*3, sqrt(16)
 Everything & Windows index = Everything 與 Windows 索引
 Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate. = 輸入「10 km to mi」或「100 c to f」換算單位；輸入「=2+2*3」直接計算。
+Type a file name after + = 在 + 後輸入檔案名稱
+Type a command to run in PowerShell = 輸入要在 PowerShell 中執行的命令
+Type a sum: 2+2*3, sqrt(16) = 輸入算式：2+2*3、sqrt(16)
+Music, timer, calendar = 音樂、計時器、日曆
+Start a focus session = 開始一次專注
+Smooth's settings = Smooth 的設定

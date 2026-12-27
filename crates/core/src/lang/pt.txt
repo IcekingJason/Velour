@@ -623,3 +623,9 @@ Calculator = Calculator
 =2+2*3, sqrt(16) = =2+2*3, sqrt(16)
 Everything & Windows index = Everything & Windows index
 Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate. = Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate.
+Type a file name after + = Type a file name after +
+Type a command to run in PowerShell = Type a command to run in PowerShell
+Type a sum: 2+2*3, sqrt(16) = Type a sum: 2+2*3, sqrt(16)
+Music, timer, calendar = Music, timer, calendar
+Start a focus session = Start a focus session
+Smooth's settings = Smooth's settings

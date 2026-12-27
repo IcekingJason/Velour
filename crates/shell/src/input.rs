@@ -471,6 +471,7 @@ impl App {
                         // The menu is about this one, so the card next to the results should be too.
                         if let Act::Result(i) = spot.act {
                             self.st.selected = i;
+                            self.st.hit_action = None;
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
@@ -845,6 +846,7 @@ impl App {
                 }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.st.tile_sel = None;
+                self.st.hit_action = None;
                 // What people type next after `:`; a page's own name for an address.
                 if smooth_core::search::suggestions(&q).is_some_and(|r| !r.is_empty()) && self.st.cfg.search.suggest {
                     self.later(Tick::Suggest, 180);
@@ -883,6 +885,12 @@ impl App {
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
+                // Inside the drawer of the chosen row: Esc goes back to the row first.
+                if self.panel() == Some(&What::Search) && self.st.hit_action.is_some() {
+                    self.st.hit_action = None;
+                    self.dirty |= topic::SEARCH;
+                    return;
+                }
                 if self.st.field == Some(Field::TileAlias) {
                     // Leaving an alias as it was.
                     self.st.tile_edit = None;
@@ -909,12 +917,24 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
+                // Another row: the drawer's pills are left behind.
+                self.st.hit_action = None;
                 let n = self.st.results.len().min(crate::views::search::ROWS);
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
+            }
+            // In the drawer of the chosen row: → steps into its pills, ← → walk them, ← on the first goes back.
+            VK_LEFT | VK_RIGHT if searching && self.focus.is_none() && !menu => {
+                let count = self.st.results.get(self.st.selected).map_or(0, |h| crate::views::search::pill_count(&self.gfx.shared, h));
+                if let Some(next) = crate::views::search::step_pill(self.st.hit_action, count, k == VK_RIGHT) {
+                    self.st.hit_action = next;
+                    self.dirty |= topic::SEARCH;
+                    return;
+                }
+                // Nothing to walk (no pills, or ← on the row itself): the key belongs to the caret in the box.
             }
             // In the trigger grid of the empty Search panel: arrows move through the tiles.
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.panel() == Some(&What::Search) && self.st.draft(Field::Search).trim().is_empty() && self.focus.is_none() && !menu => {
@@ -970,6 +990,13 @@ impl App {
             }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
+                    // A pill of the drawer has the arrows: Enter does what it says.
+                    if let Some(i) = self.st.hit_action {
+                        if let Some((_, _, act)) = self.st.results.get(self.st.selected).and_then(|h| h.more.get(i)).cloned() {
+                            self.act(act, self.keyboard());
+                        }
+                        return;
+                    }
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());

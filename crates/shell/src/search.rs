@@ -356,6 +356,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if q.is_empty() {
         return vec![];
     }
+    // A sign on its own has nothing to find yet: the panel waits for what comes after it.
+    if matches!(q, ">" | "＞" | "=" | "＝") {
+        return vec![];
+    }
     // A sign in front picks a mode of its own.
     if let Some(cmd) = search::shell_command(q) {
         let mut h = hit(cmd, tr("Run in PowerShell"), IconRef::Glyph(g::CODE), tr("PowerShell"), Act::Shell(cmd.into()), 1000);

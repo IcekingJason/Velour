@@ -108,6 +108,13 @@ const NEW_TEXTS = [
     zhCn: '输入“10 km to mi”或“100 c to f”换算单位；输入“=2+2*3”直接计算。',
     zhTw: '輸入「10 km to mi」或「100 c to f」換算單位；輸入「=2+2*3」直接計算。',
   },
+  // Trigger tiles insert only their sign; the panel waits for what goes after it. New panel tiles.
+  { en: 'Type a file name after +', zhCn: '在 + 后输入文件名', zhTw: '在 + 後輸入檔案名稱' },
+  { en: 'Type a command to run in PowerShell', zhCn: '输入要在 PowerShell 中运行的命令', zhTw: '輸入要在 PowerShell 中執行的命令' },
+  { en: 'Type a sum: 2+2*3, sqrt(16)', zhCn: '输入算式：2+2*3、sqrt(16)', zhTw: '輸入算式：2+2*3、sqrt(16)' },
+  { en: 'Music, timer, calendar', zhCn: '音乐、计时器、日历', zhTw: '音樂、計時器、日曆' },
+  { en: 'Start a focus session', zhCn: '开始一次专注', zhTw: '開始一次專注' },
+  { en: "Smooth's settings", zhCn: 'Smooth 的设置', zhTw: 'Smooth 的設定' },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

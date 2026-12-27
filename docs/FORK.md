@@ -44,22 +44,24 @@ results when something is typed.
   **3 × 4 grid of tiles** (500 × 572 px, not a flat strip), one per thing search can do. All tiles share one calm
   frosted material (no washes of colour, no gradients): a translucent card, a hairline, a rounded sign that carries
   the colour, the name, a line about it and the keys that lead there in quiet caps. The chosen tile lifts a little,
-  brightens and wears the accent ring:
+  brightens and wears the accent ring. **A tile never fills in a worked example**: the four sign tiles put their sign
+  alone into the box (`+`, `:`, `>`, `=`), the mode pill appears and the panel waits with a hint line for what goes
+  after it; the other tiles open the panel or action they stand for:
 
   | Tile | Keys | What it does |
   | --- | --- | --- |
-  | Sites | `gh`, `b站` | puts `gh` into the box — the site shelf |
-  | Files | `+` | `+report` — files only through Everything or the Windows index |
-  | Convert | `10 km to mi` | units and measures |
-  | Web | `:` | `:rust` — web search with Bing suggestions |
-  | PowerShell | `>` | `> Get-Date` — run a command and copy its output |
-  | Controls | `wifi` | Wi-Fi, Bluetooth, Quiet, Focus, Sound/Mute, Dark mode, Night light |
+  | Files | `+` | puts `+` into the box: files only through Everything or the Windows index |
+  | Web | `:` | puts `:` into the box: web search with Bing suggestions |
+  | PowerShell | `>` | puts `>` into the box: run a command and copy its output |
+  | Calculator | `=` | puts `=` into the box: SuperDuperUltraLauncher's `=` calculator mode (`=2+2*3`, `=sqrt(16)`) |
   | To do | — | opens Home on the to-do list |
   | Clipboard | `Win+V` | opens the stash of copied things |
   | Notifications | `Win+N` | opens Home on notifications |
-  | Calculator | `=` | `=2+2*3` — SuperDuperUltraLauncher's `=` calculator mode |
+  | Quick settings | `Win+A` | opens Quick settings (Wi-Fi, Bluetooth, Quiet, Focus, Sound/Mute, Dark mode, Night light) |
   | Start | `Win` | opens Start (pinned tiles, recent files, all apps) |
-  | Quick settings | `Win+A` | opens Quick settings |
+  | Home | — | opens Home (music, timer, calendar) |
+  | Focus | — | starts a focus session |
+  | Settings | — | opens Smooth's settings |
 
   The arrows move the ring through the grid, Enter takes the chosen tile and a click takes any; typing anywhere
   switches at once to the list of results.
@@ -74,8 +76,11 @@ results when something is typed.
   - **Controls**: the switches of quick settings by name — Wi-Fi, Bluetooth, Quiet (do not disturb), Focus, Sound/Mute,
     Dark/Light theme, Night light — in English and Chinese words. Enter flips a switch without closing the panel and
     the row says how it is now; Night light opens the page Windows keeps for it.
-- Keyboard: ↑ ↓ choose, Enter does what the footer says (or flips the switch of a control), Ctrl+Enter runs an app as
-  administrator, Esc clears the box (a second Esc closes).
+- Keyboard: ↑ ↓ choose rows; **→ steps into the chosen row's drawer pills** and ← → walk them (← on the first goes
+  back to the row), Enter does what the focused pill says, Esc leaves the pills first; on the row itself Enter does
+  what the footer says (or flips the switch of a control), Ctrl+Enter runs an app as administrator, Esc clears the box
+  (a second Esc closes). The focused pill is lit in the accent colour and the footer names it (`Enter · Pin to
+  Start · ← → Choose · Esc Back`).
 
 Where search lives, if you want to change it:
 
@@ -205,9 +210,10 @@ target\fast\smooth.exe --try
 Views made up for the new pieces (`--render <view> out.png [light] [de]`):
 
 `tiles`, `tiles-edit`, `menu-tile`, `search-empty`, `search-tiles`, `search-sites`, `search-convert`, `search-files`,
-`search-suggest`, `search-shell`, `search-calc`, `search-picture`, `search-todos`, `search-notes`, `search-stash`,
-`search-controls`, `plugin-single`, `plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`, `shell-running`,
-`shell-failed`, and `bar` with the Search box on it.
+`search-suggest`, `search-shell`, `search-calc`, `search-eq`, `search-gt`, `search-plus`, `search-pills`,
+`search-picture`, `search-todos`, `search-notes`, `search-stash`, `search-controls`, `plugin-single`,
+`plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`, `shell-running`, `shell-failed`, and `bar` with the
+Search box on it.
 
 Probe the platform pieces without the interface:
 
@@ -221,7 +227,7 @@ cargo run -p smooth-platform --example probe -- ps Write-Output hello
 
 ## Size, memory and processor
 
-Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +322 KiB for everything in this fork, no new dependencies).
+Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +329 KiB for everything in this fork, no new dependencies).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

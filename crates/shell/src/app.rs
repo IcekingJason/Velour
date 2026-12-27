@@ -1482,6 +1482,7 @@ impl App {
         }
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
         self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        self.st.hit_action = None;
         true
     }
 
@@ -1837,7 +1838,7 @@ impl App {
             }
             What::Search => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
-                (self.st.results, self.st.selected) = (vec![], 0);
+                (self.st.results, self.st.selected, self.st.hit_action) = (vec![], 0, None);
                 self.st.tile_sel = None;
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();

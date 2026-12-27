@@ -184,6 +184,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = crate::search::results(st, "=2+2*3");
             What::Search
         }
+        "search-plus" | "search-colon" | "search-gt" | "search-eq" => {
+            // A bare sign, as the trigger tiles leave it: the mode is picked and the panel waits for what follows.
+            let sign = match name {
+                "search-plus" => "+",
+                "search-colon" => ":",
+                "search-gt" => ">",
+                _ => "=",
+            };
+            st.drafts.insert(Field::Search, TextBox::new(sign));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, sign);
+            What::Search
+        }
+        "search-pills" => {
+            // The arrows inside the drawer: the first pill of the chosen row is focused.
+            copy(st);
+            st.drafts.insert(Field::Search, TextBox::new("picture"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "picture");
+            st.hit_action = Some(0);
+            What::Search
+        }
         "search-picture" => {
             // A copied picture: the chosen row's drawer shows the thumbnail and the pills.
             copy(st);

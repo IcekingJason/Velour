@@ -48,8 +48,13 @@ those who use Smooth: what they will notice, in plain words.
   results.
 - **The chosen row opens a drawer in place**, like Windows' inline previews and actions: it grows under its words to
   show what can be done with it as pill buttons (Pin to Start, Only copy, Draw on it, Show in folder, Keep,
-  Dismiss…) and, for a copied picture, its thumbnail. Whatever does not fit stays behind `⋯` or a right click, whose
-  first line is always what Enter does; the panel height breathes with the chosen row.
+  Dismiss…) and, for a copied picture, its thumbnail. **The keyboard walks them**: → steps into the drawer, ← → move
+  between the pills (the focused one lights up in the accent colour, the footer names it), Enter takes it, Esc goes
+  back to the row. Whatever does not fit stays behind `⋯` or a right click, whose first line is always what Enter
+  does; the panel height breathes with the chosen row.
+- Trigger tiles no longer fill in worked examples: the four sign tiles put their sign alone into the box (`+`, `:`,
+  `>`, `=`) and the panel waits with a hint line for the words to come, while the other tiles are real entries — To
+  do, Clipboard, Notifications, Quick settings, Start, Home, Focus and Settings.
 - Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.

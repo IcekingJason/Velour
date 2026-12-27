@@ -34,6 +34,8 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        // Doing anything leaves the drawer's pills behind: the next Enter is for the row again.
+        self.st.hit_action = None;
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();

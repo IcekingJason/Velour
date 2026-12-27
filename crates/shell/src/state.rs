@@ -493,6 +493,8 @@ pub struct State {
     pub tile_drag: Option<Vec<Tile>>,
     /// The tile chosen with the keyboard, if any.
     pub tile_sel: Option<usize>,
+    /// In the Search list: which action pill of the chosen row's drawer has the arrows, if any (`None`: the row).
+    pub hit_action: Option<usize>,
 
     // The interface itself.
     pub tab: Tab,
@@ -587,6 +589,7 @@ impl State {
             tile_edit: None,
             tile_drag: None,
             tile_sel: None,
+            hit_action: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,

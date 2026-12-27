@@ -45,13 +45,15 @@ pub enum Mode {
 
 pub fn mode(st: &State) -> Mode {
     let q = st.draft(Field::Search).trim();
-    if smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma()).is_some()) {
+    let bare = |a: &str, b: &str| q == a || q == b;
+    // A sign on its own already picks the mode: the user has chosen the tool and is about to say what to do with it.
+    if bare("=", "＝") || smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma()).is_some()) {
         Mode::Calculator
     } else if smooth_core::search::file_only(q).is_some() {
         Mode::Files
     } else if smooth_core::search::suggestions(q).is_some() {
         Mode::Web
-    } else if smooth_core::search::shell_command(q).is_some() {
+    } else if bare(">", "＞") || smooth_core::search::shell_command(q).is_some() {
         Mode::Shell
     } else {
         Mode::Normal
@@ -177,22 +179,23 @@ impl Feature {
     }
 }
 
-/// The twelve tiles of the empty Search panel, row by row. Typing ones fill the box with an example; the others go
-/// straight to the panel they stand for (Start, the clipboard list, the to-do list, notifications, quick settings).
+/// The twelve tiles of the empty Search panel, row by row. A tile never fills in a worked example: the four sign
+/// tiles put their sign alone into the box (`+`, `:`, `>`, `=`) and leave the words to the user, so nothing is a
+/// template to puzzle over; the others go straight to the panel or action they stand for.
 pub fn features() -> Vec<Feature> {
     vec![
-        Feature { glyph: g::GLOBE, tint: Tint::Cool, name: "Sites", desc: "By name, tag or domain", keys: &["gh", "b站"], act: Act::SearchExample("gh".into()) },
-        Feature { glyph: g::FILE, tint: Tint::Mint, name: "Files", desc: "Everything & Windows index", keys: &["+"], act: Act::SearchExample("+report".into()) },
-        Feature { glyph: g::SWITCH, tint: Tint::Warm, name: "Convert", desc: "Units and measures", keys: &["10 km to mi"], act: Act::SearchExample("10 km to mi".into()) },
-        Feature { glyph: g::SEARCH, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":rust".into()) },
-        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample("> Get-Date".into()) },
-        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Controls", desc: "Wi-Fi, sound, dark mode", keys: &["wifi"], act: Act::SearchExample("wifi".into()) },
-        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", desc: "Tick off a task", keys: &[], act: Act::OpenHome(Tab::Todo) },
+        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", desc: "Everything & Windows index", keys: &["+"], act: Act::SearchExample("+".into()) },
+        Feature { glyph: g::GLOBE, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":".into()) },
+        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample(">".into()) },
+        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", desc: "=2+2*3, sqrt(16)", keys: &["="], act: Act::SearchExample("=".into()) },
+        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", desc: "Open to-do list", keys: &[], act: Act::OpenHome(Tab::Todo) },
         Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", desc: "What you copied", keys: &["Win+V"], act: Act::Open(What::Clips) },
         Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", desc: "What you missed", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
-        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", desc: "=2+2*3, sqrt(16)", keys: &["="], act: Act::SearchExample("=2+2*3".into()) },
+        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Quick settings", desc: "Wi-Fi, sound & more", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
         Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", desc: "Pinned apps, recents", keys: &["Win"], act: Act::Open(What::Start) },
-        Feature { glyph: g::SETTINGS, tint: Tint::Accent, name: "Quick settings", desc: "Wi-Fi, sound & more", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
+        Feature { glyph: g::HOME, tint: Tint::Accent, name: "Home", desc: "Music, timer, calendar", keys: &[], act: Act::Open(What::Home) },
+        Feature { glyph: g::FOCUS, tint: Tint::Accent, name: "Focus", desc: "Start a focus session", keys: &[], act: Act::Focus },
+        Feature { glyph: g::SETTINGS, tint: Tint::Neutral, name: "Settings", desc: "Smooth's settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
     ]
 }
 
@@ -249,12 +252,14 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let foot = a.cut_bottom(FOOT);
     a.cut_bottom(8.0);
     if st.results.is_empty() {
-        let (title, sub) = if mode(st) == Mode::Files {
-            (tr("No files yet"), smooth_core::search::file_only(st.draft(Field::Search)).unwrap_or("").to_string())
-        } else if mode(st) == Mode::Web {
-            (tr("Type after : to search the web"), st.draft(Field::Search).to_string())
-        } else {
-            (tr("Nothing found"), st.draft(Field::Search).to_string())
+        // A bare sign has picked its mode and waits for the words that go after it; anything else simply found nothing.
+        let (title, sub) = match mode(st) {
+            Mode::Files if smooth_core::search::file_only(st.draft(Field::Search)).is_some_and(|r| r.is_empty()) => (tr("Type a file name after +"), String::new()),
+            Mode::Files => (tr("No files yet"), smooth_core::search::file_only(st.draft(Field::Search)).unwrap_or("").to_string()),
+            Mode::Web => (tr("Type after : to search the web"), st.draft(Field::Search).to_string()),
+            Mode::Shell => (tr("Type a command to run in PowerShell"), String::new()),
+            Mode::Calculator => (tr("Type a sum: 2+2*3, sqrt(16)"), String::new()),
+            Mode::Normal => (tr("Nothing found"), st.draft(Field::Search).to_string()),
         };
         ui.empty(a, g::SEARCH, title, &sub);
         footer(ui, foot, None);
@@ -274,14 +279,26 @@ fn results(ui: &mut Ui, mut a: Rect) {
 /// The key caps for what can be done now; Enter carries the name of what it will do to the chosen row.
 fn footer(ui: &mut Ui, mut foot: Rect, selected: Option<&Hit>) {
     let c = ui.c;
-    let label = selected.map_or_else(|| tr("Open").to_string(), |h| primary(ui.st, h).1);
-    let admin = selected.is_some_and(|h| h.more.iter().any(|m| matches!(m.2, Act::Admin(_))));
-    let mut keys: Vec<(&str, String)> = vec![("Enter", label)];
-    if admin {
-        keys.push(("Ctrl+Enter", tr("As administrator").into()));
+    let mut keys: Vec<(&str, String)> = vec![];
+    if let Some((_, label, _)) = selected.and_then(|h| ui.st.hit_action.and_then(|i| h.more.get(i))) {
+        // The arrows are inside the drawer: Enter does what the focused pill says, ← → walk the pills, Esc goes back.
+        keys.push(("Enter", (*label).to_string()));
+        keys.push(("← →", tr("Choose").into()));
+        keys.push(("Esc", tr("Back").into()));
+    } else {
+        if let Some(h) = selected {
+            keys.push(("Enter", primary(ui.st, h).1));
+            if h.more.iter().any(|m| matches!(m.2, Act::Admin(_))) {
+                keys.push(("Ctrl+Enter", tr("As administrator").into()));
+            }
+            // A chosen row with a drawer: the right arrow walks its pills.
+            if !h.more.is_empty() {
+                keys.push(("→", tr("More actions").into()));
+            }
+            keys.push(("↑↓", tr("Choose").into()));
+        }
+        keys.push(("Esc", tr("Close").into()));
     }
-    keys.push(("↑↓", tr("Choose").into()));
-    keys.push(("Esc", tr("Close").into()));
     for (key, what) in keys {
         let kw = ui.p.measure(key, 10.0, 600) + 12.0;
         if foot.w < kw + 26.0 {
@@ -421,9 +438,47 @@ fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
 }
 
 const PILL_GAP: f32 = 6.0;
-/// Width of an action pill in the drawer: padding, sign, gap, words, padding.
-fn pill_width(ui: &Ui, label: &str) -> f32 {
-    9.0 + 12.0 + 5.0 + ui.p.measure(label, 11.0, 500) + 10.0
+/// Whether the row's sign is a picture that the drawer shows as a thumbnail.
+fn thumb_of(h: &Hit) -> bool {
+    matches!(&h.icon, IconRef::File(p) if p.starts_with("preview:"))
+}
+/// Widths of the action pills that fit in the drawer of `h`, left to right.
+fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
+    // The panel is W wide; inside it the row card loses its padding, then the drawer its own, then the thumbnail.
+    let avail = W - 2.0 * PAD - 24.0 - if thumb_of(h) { 44.0 } else { 0.0 };
+    let mut v: Vec<f32> = vec![];
+    let mut used = 0.0;
+    for (_, l, _) in &h.more {
+        // Padding, sign, gap, words, padding.
+        let w = 9.0 + 12.0 + 5.0 + sh.measure(l, 11.0, 500, None).0 + 10.0;
+        let add = if v.is_empty() { w } else { w + PILL_GAP };
+        if used + add > avail + 0.5 {
+            break;
+        }
+        used += add;
+        v.push(w);
+    }
+    v
+}
+/// How many of a row's actions show as pills in its drawer when it is chosen.
+pub fn pill_count(sh: &smooth_compose::painter::Shared, h: &Hit) -> usize {
+    if h.more.is_empty() {
+        0
+    } else {
+        pill_widths(sh, h).len()
+    }
+}
+/// Where the focus goes when ← or → is pressed in the drawer. `Some(next)` moves it (`None` = the row again);
+/// `None` means the key was not for the pills and belongs to the caret in the box.
+pub fn step_pill(current: Option<usize>, count: usize, right: bool) -> Option<Option<usize>> {
+    match (right, current) {
+        (true, None) if count > 0 => Some(Some(0)),
+        (true, Some(i)) if i + 1 < count => Some(Some(i + 1)),
+        (true, Some(_)) => Some(current),
+        (false, Some(0)) => Some(None),
+        (false, Some(i)) => Some(Some(i - 1)),
+        (false, None) | (true, None) => None,
+    }
 }
 
 /// One row of the list. At rest: sign, title with its matched letters lit, a line under it, and on the right either
@@ -441,21 +496,8 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
         ui.out.ring = Some((q, 12.0));
     }
     // How many of the row's actions fit in the drawer as pills, left to right.
-    let thumb = matches!(&h.icon, IconRef::File(p) if p.starts_with("preview:"));
-    let drawer_w = q.w - 24.0 - if thumb && opened { 44.0 } else { 0.0 };
-    let mut pills: Vec<f32> = vec![];
-    let mut used = 0.0;
-    if opened {
-        for (_, l, _) in &h.more {
-            let w = pill_width(ui, l);
-            let add = if pills.is_empty() { w } else { w + PILL_GAP };
-            if used + add > drawer_w + 0.5 {
-                break;
-            }
-            used += add;
-            pills.push(w);
-        }
-    }
+    let thumb = thumb_of(h);
+    let pills = if opened { pill_widths(ui.p.shared(), h) } else { vec![] };
     let overflow = opened && pills.len() < h.more.len();
     let s = ui.spot(top, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(i));
     s.role = Role::Radio(selected);
@@ -503,12 +545,29 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
             d.cut_left(44.0);
         }
         let mut x = d.x;
-        for ((gl, l, act), w) in h.more.iter().zip(&pills) {
+        for (k, ((gl, l, act), w)) in h.more.iter().zip(&pills).enumerate() {
             let pr = rect(x, d.cy() - 13.0, *w, 26.0);
             let bad = *gl == g::DELETE;
-            ui.p.fill(pr, 13.0, c.track);
-            ui.p.icon(*gl, rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0), 11.0, if bad { c.bad } else { c.dim });
-            ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, 500, if bad { c.bad } else { c.text });
+            let focused = selected && ui.st.hit_action == Some(k);
+            if focused {
+                ui.p.fill(pr, 13.0, soft(&c, c.accent, 0.30));
+                ui.p.stroke(pr, 13.0, 1.4, c.accent);
+            } else {
+                ui.p.fill(pr, 13.0, c.track);
+            }
+            ui.p.icon(
+                *gl,
+                rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0),
+                11.0,
+                if bad {
+                    c.bad
+                } else if focused {
+                    c.accent
+                } else {
+                    c.dim
+                },
+            );
+            ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, if focused { 600 } else { 500 }, if bad { c.bad } else { c.text });
             ui.spot(pr, l, 13.0, act.clone());
             x += *w + PILL_GAP;
         }
@@ -580,22 +639,53 @@ mod tests {
     fn the_trigger_grid_has_a_tile_for_every_way_in() {
         let f = features();
         assert_eq!(f.len(), 12);
-        assert_eq!((f[0].name, f[0].act_matches_example()), ("Sites", Some("gh")));
-        // Typing tiles fill the box with a working example; the rest open the panel they stand for.
+        // Three columns of four.
+        assert_eq!(f.len(), TILE_COLS * 4);
+        // A tile never fills in a worked example: the four sign tiles put their sign alone into the box and leave
+        // the words to the user, so nothing is a template to puzzle over.
         let examples = f.iter().filter_map(|x| x.act_matches_example()).collect::<Vec<_>>();
-        assert_eq!(examples, ["gh", "+report", "10 km to mi", ":rust", "> Get-Date", "wifi", "=2+2*3"]);
-        assert!(matches!(f[6].act, Act::OpenHome(Tab::Todo)));
-        assert!(matches!(f[7].act, Act::Open(What::Clips)));
-        assert!(matches!(f[8].act, Act::OpenHome(Tab::Notes)));
-        // The calculator stands where the quote once did: nothing from a service is built into the app.
-        assert_eq!((f[9].name, f[9].keys), ("Calculator", &["="][..]));
-        assert!(matches!(f[10].act, Act::Open(What::Start)));
-        assert!(matches!(f[11].act, Act::Open(What::Quick(Quick::Main))));
+        assert_eq!(examples, ["+", ":", ">", "="]);
+        assert!(examples.iter().all(|e| e.chars().count() == 1), "{examples:?}");
+        // The others go straight to the panel or action they stand for.
+        assert!(matches!(f[4].act, Act::OpenHome(Tab::Todo)));
+        assert!(matches!(f[5].act, Act::Open(What::Clips)));
+        assert!(matches!(f[6].act, Act::OpenHome(Tab::Notes)));
+        assert!(matches!(f[7].act, Act::Open(What::Quick(Quick::Main))));
+        assert!(matches!(f[8].act, Act::Open(What::Start)));
+        assert!(matches!(f[9].act, Act::Open(What::Home)));
+        assert!(matches!(f[10].act, Act::Focus));
+        assert!(matches!(f[11].act, Act::Open(What::Settings(Page::General))));
         // Every tile says what it is in words, and the ones led to by keys show them.
         assert!(f.iter().all(|x| smooth_core::i18n::known(x.name) && smooth_core::i18n::known(x.desc)));
         assert!(f.iter().any(|x| x.keys.is_empty()) && f.iter().any(|x| x.keys.contains(&"Win+V")));
-        // Three columns of four.
-        assert_eq!(f.len(), TILE_COLS * 4);
+    }
+
+    #[test]
+    fn the_arrows_walk_the_pills_of_the_drawer() {
+        // From the row: → enters the first pill; ← belongs to the caret in the box.
+        assert_eq!(step_pill(None, 3, true), Some(Some(0)));
+        assert_eq!(step_pill(None, 3, false), None);
+        // A row with nothing in its drawer leaves both arrows to the caret.
+        assert_eq!(step_pill(None, 0, true), None);
+        assert_eq!(step_pill(Some(0), 3, true), Some(Some(1)));
+        assert_eq!(step_pill(Some(1), 3, true), Some(Some(2)));
+        // At the last pill → stays there rather than jumping into the text.
+        assert_eq!(step_pill(Some(2), 3, true), Some(Some(2)));
+        assert_eq!(step_pill(Some(2), 3, false), Some(Some(1)));
+        // ← on the first pill goes back to the row.
+        assert_eq!(step_pill(Some(0), 3, false), Some(None));
+        // What fits in the drawer: none for a row without actions, otherwise at least one and never more than there are.
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut h = bare(Act::Copy("1".into()));
+        assert_eq!(pill_count(&sh, &h), 0);
+        h.more = vec![(g::COPY, "Only copy", Act::None), (g::PIN, "Keep", Act::None), (g::EDIT, "Draw on it", Act::None)];
+        assert_eq!(pill_count(&sh, &h), 3);
+        h.more.push((g::FOLDER, "Show in folder", Act::None));
+        let n = pill_count(&sh, &h);
+        assert!((1..=4).contains(&n), "{n}");
+        // A thumbnail takes room from the pills.
+        h.icon = IconRef::File(r"preview:C:\x.png".into());
+        assert!(pill_count(&sh, &h) <= n);
     }
 
     #[test]
@@ -614,6 +704,15 @@ mod tests {
         assert_eq!(mode_of(&mut st, "=sqrt(16)"), Mode::Calculator);
         assert_eq!(mode_of(&mut st, "=oops"), Mode::Normal);
         assert_eq!(mode_of(&mut st, "=1/0"), Mode::Normal);
+        // A sign on its own already picks its mode: the tile put it there, and the words are still to come.
+        assert_eq!(mode_of(&mut st, "+"), Mode::Files);
+        assert_eq!(mode_of(&mut st, ":"), Mode::Web);
+        assert_eq!(mode_of(&mut st, ">"), Mode::Shell);
+        assert_eq!(mode_of(&mut st, "="), Mode::Calculator);
+        assert_eq!(mode_of(&mut st, "＝"), Mode::Calculator);
+        // ... and with it nothing is found yet: the panel waits.
+        assert!(crate::search::results(&st, ">").is_empty() && crate::search::results(&st, "=").is_empty());
+        assert!(crate::search::results(&st, "+").is_empty() && crate::search::results(&st, ":").is_empty());
         // A sign in the middle of a sentence is just a character.
         assert_eq!(mode_of(&mut st, "a + b"), Mode::Normal);
         assert_eq!(mode_of(&mut st, "a : b"), Mode::Normal);
