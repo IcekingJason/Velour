@@ -141,6 +141,13 @@ cargo run -p smooth-platform --example probe -- preview https://www.rust-lang.or
 cargo run -p smooth-platform --example probe -- ps Write-Output hello
 ```
 
+## Size, memory and processor
+
+Release build: **4.20 MiB** (upstream v0.6.0: 3.95 MiB; +249 KiB for everything in this fork, no new dependencies).
+At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
+on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
+`powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).
+
 ## Notes
 
 - Updates look at `IcekingJason/smooth` (`crates/core/src/release.rs`), not upstream, so upstream releases are never
