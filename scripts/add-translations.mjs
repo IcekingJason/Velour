@@ -83,6 +83,22 @@ const NEW_TEXTS = [
     zhCn: '符号：+ 文件 · : 网页 · > PowerShell · @alias 磁贴',
     zhTw: '符號：+ 檔案 · : 網頁 · > PowerShell · @alias 磚塊',
   },
+  // Trigger page of the empty Search panel (after SuperDuperUltraLauncher's trigger tiles).
+  { en: 'Sites', zhCn: '网站', zhTw: '網站' },
+  { en: 'Files', zhCn: '文件', zhTw: '檔案' },
+  { en: 'Controls', zhCn: '控制项', zhTw: '控制項' },
+  { en: 'By name, tag or domain', zhCn: '按名称、标签或域名', zhTw: '依名稱、標籤或網域' },
+  { en: 'Everything & the Windows index', zhCn: 'Everything 与 Windows 索引', zhTw: 'Everything 與 Windows 索引' },
+  { en: 'Units and measures', zhCn: '单位与度量', zhTw: '單位與度量' },
+  { en: 'Search with suggestions', zhCn: '带联想词的搜索', zhTw: '帶聯想詞的搜尋' },
+  { en: 'Run and copy output', zhCn: '运行并复制输出', zhTw: '執行並複製輸出' },
+  { en: 'Wi-Fi, sound, dark mode', zhCn: 'Wi-Fi、声音、深色模式', zhTw: 'Wi-Fi、聲音、深色模式' },
+  { en: 'Tick off a task', zhCn: '勾选一条待办', zhTw: '勾選一則待辦' },
+  { en: 'What you copied', zhCn: '复制过的内容', zhTw: '複製過的內容' },
+  { en: 'What you missed', zhCn: '错过的通知', zhTw: '錯過的通知' },
+  { en: 'One quote to copy', zhCn: '一句话，可复制', zhTw: '一句話，可複製' },
+  { en: 'Pinned apps, recents', zhCn: '固定应用与最近文件', zhTw: '固定應用程式與最近檔案' },
+  { en: 'Wi-Fi, sound & more', zhCn: 'Wi-Fi、声音等', zhTw: 'Wi-Fi、聲音等' },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

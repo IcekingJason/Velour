@@ -31,11 +31,15 @@ those who use Smooth: what they will notice, in plain words.
 ### Better
 
 - The Search panel was reshaped after the Windows 11 Search rebuilt in late 2026: **one compact column with no side
-  pane**. It is narrower (620 px at most) and shorter (six 46 px rows at most, shrinking to what is found), with a
-  rounded field (accent ring, clear button, a coloured pill inside for the mode a sign picked), soft tinted tiles and
-  kind chips on every row, the letters that matched lit up, a slim key-cap footer that says what Enter will do, and
-  more actions behind a `⋯` button or right click. Switches for Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode sit
-  inline at the end of their row. An empty panel shows six compact cards to try with one click.
+  pane**. It is narrower (500 px) and shorter (six 46 px rows at most, shrinking to what is found), with a rounded
+  field (accent ring, clear button, a coloured pill inside for the mode a sign picked), soft tinted tiles and kind
+  chips on every row, the letters that matched lit up, a slim key-cap footer that says what Enter will do, and more
+  actions behind a `⋯` button or right click. Switches for Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode sit
+  inline at the end of their row.
+- Before anything is typed, Search is a **trigger page** (in the manner of SuperDuperUltraLauncher's): a 3 × 4 grid
+  of tinted tiles — Sites, Files, Convert, Web, PowerShell, Controls, To do, Clipboard, Notifications, A quote, Start,
+  Quick settings — each with its sign, a line about it and the keys that lead there. Arrows move through the grid,
+  Enter takes the chosen tile, a click takes any, and typing anywhere goes straight to the results.
 - Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.

@@ -26,16 +26,36 @@ results when something is typed.
 - **It opens from** the box, **Win+S**, the box at the top of Start, or by typing anything while Start is open (the
   first letter moves over to Search). Win still opens Start.
 - **The panel itself** follows the Windows 11 Search rebuilt in late 2026: **one compact column, no side pane.**
-  620 px wide at most, 46 px rows, at most six of them; it shrinks to the number of results. The rounded field has an
-  accent ring, a clear button, and — when a sign picks a mode (`+`, `:`, `>`) — a small coloured pill inside the field
-  saying which one (`Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its kind (sky for
-  sites, amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for
-  notifications), a chip naming the kind, and **the letters that matched lit up** in that colour. **Switches sit
-  inline in their rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode show a real
-  switch at the right end of the row instead of a chip. The slim footer says what Enter will do to the chosen row
-  (Open, Copy, Paste, Turn off, Mark as done…); more actions live behind the `⋯` button on a chosen row (or a right
-  click) in a small menu. An empty panel shows six compact cards to try — `gh`, `10 km to mi`, `> Get-Date`, `:rust`,
-  `wifi`, `一言` — each a click away from searching it.
+  500 px wide, 46 px rows, at most six of them; it shrinks to the number of results. The rounded field has an accent
+  ring, a clear button, and — when a sign picks a mode (`+`, `:`, `>`) — a small coloured pill inside the field saying
+  which one (`Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its kind (sky for sites,
+  amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for notifications), a
+  chip naming the kind, and **the letters that matched lit up** in that colour. **Switches sit inline in their
+  rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode show a real switch at the
+  right end of the row instead of a chip. The slim footer says what Enter will do to the chosen row (Open, Copy,
+  Paste, Turn off, Mark as done…); more actions live behind the `⋯` button on a chosen row (or a right click) in a
+  small menu.
+- **Before anything is typed** the panel is a trigger page in the manner of SuperDuperUltraLauncher's `?` page: a
+  **3 × 4 grid of tiles** (500 × 556 px, not a flat strip), one per thing search can do, each with a tinted gradient
+  in its colour, its sign, its name, a line about it and the keys that lead there:
+
+  | Tile | Keys | What it does |
+  | --- | --- | --- |
+  | Sites | `gh`, `b站` | puts `gh` into the box — the site shelf |
+  | Files | `+` | `+report` — files only through Everything or the Windows index |
+  | Convert | `10 km to mi` | units and measures |
+  | Web | `:` | `:rust` — web search with Bing suggestions |
+  | PowerShell | `>` | `> Get-Date` — run a command and copy its output |
+  | Controls | `wifi` | Wi-Fi, Bluetooth, Quiet, Focus, Sound/Mute, Dark mode, Night light |
+  | To do | — | opens Home on the to-do list |
+  | Clipboard | `Win+V` | opens the stash of copied things |
+  | Notifications | `Win+N` | opens Home on notifications |
+  | A quote | `一言` | a quote from uAPI |
+  | Start | `Win` | opens Start (pinned tiles, recent files, all apps) |
+  | Quick settings | `Win+A` | opens Quick settings |
+
+  The arrows move the ring through the grid, Enter takes the chosen tile and a click takes any; typing anywhere
+  switches at once to the list of results.
 - **What search finds in the app**:
   - **To-dos**: a few words of a task find it; Enter ticks it off (or puts the tick back) and the row follows at once;
     the card also opens Home on its to-do tab.
@@ -192,7 +212,7 @@ cargo run -p smooth-platform --example probe -- ps Write-Output hello
 
 ## Size, memory and processor
 
-Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +325 KiB for everything in this fork, no new dependencies).
+Release build: **4.29 MiB** (upstream v0.6.0: 3.95 MiB; +339 KiB for everything in this fork, no new dependencies).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

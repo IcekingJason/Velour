@@ -7,7 +7,7 @@ are measured, and what the fork measured on the development machine on 2026-12-2
 
 | What | Budget | Fork, measured | Upstream v0.6.0, same machine |
 | --- | --- | --- | --- |
-| Program file, release build | **≤ 4.5 MiB** | **4.27 MiB** (4,478,976 bytes) | 3.95 MiB (4,145,664 bytes) |
+| Program file, release build | **≤ 4.5 MiB** | **4.29 MiB** (4,493,312 bytes) | 3.95 MiB (4,145,664 bytes) |
 | Private memory, idle, one screen, fresh settings | **≤ 36 MiB** | **29.7–32.8 MiB** (median per run) | 29.5–31.9 MiB |
 | Processor, idle | **≤ 3.5 %** of one core | **1.7–2.8 %** | 2.0–2.5 % |
 | Guard process | under 1 MiB | unchanged from upstream | under 1 MiB |
@@ -40,16 +40,16 @@ program for a moment; the median and the 12 s total keep one such second from de
 ## Where the size went
 
 No dependency was added: `Cargo.toml`, `Cargo.lock` and the crate manifests of `core`, `platform` and `shell` are
-byte-for-byte the upstream ones. The release binary grew by **325 KiB (+8.0 %)** against the upstream v0.6.0 release
-(249 KiB for the first batch, 5 KiB for the Search panel and its island, 71 KiB for the polished panel, the kept
-things it searches and their texts):
+byte-for-byte the upstream ones. The release binary grew by **339 KiB (+8.4 %)** against the upstream v0.6.0 release
+(249 KiB for the first batch, 5 KiB for the Search panel and its island, 71 KiB for the polished panel and the kept
+things it searches, 14 KiB for the compact single-column layout and the trigger page, with their texts):
 
 | Piece | Roughly |
 | --- | --- |
 | Sites shelf, unit tables, uAPI + plug-in model, page/Bing parsers (`core`) | tables and small pure functions |
 | Everything (DLL + `es.exe`), PowerShell runner, uAPI client, HTTP with headers (`platform`) | ~15 KiB |
-| Tiles grid, Search panel (look, kept things, controls) and its island, plugin panel, PowerShell panel, plumbing (`shell`) | ~125 KiB |
-| 54 new interface texts in 15 language catalogues (embedded in the binary) | ~170 KiB |
+| Tiles grid, Search panel (look, kept things, controls, trigger page) and its island, plugin panel, PowerShell panel, plumbing (`shell`) | ~140 KiB |
+| 64 new interface texts in 15 language catalogues (embedded in the binary) | ~180 KiB |
 | Compiler/linker layout changes | the rest |
 
 The 15 other languages carry the English words as placeholders for the new texts; translating them costs nothing on
@@ -78,5 +78,5 @@ powershell -ExecutionPolicy Bypass -File scripts\measure.ps1
 ```
 
 A run takes about 45 seconds (28 s settle + 12 s window + quit). Every fork change so far holds every budget: see the
-table at the top (last measured: 4.27 MiB on disk, 30.0 MiB private at rest, 2.27 % of one core with the busiest
-second left out).
+table at the top (last measured: 4.29 MiB on disk, 30.7 MiB private at rest, 2.13 % of one core with the busiest
+second left out; the same run with the upstream v0.6.0 binary read 31.7 MiB and 1.99 %).

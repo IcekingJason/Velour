@@ -2,22 +2,30 @@
 //! of results, no side pane. Switches sit inline in their rows; everything else about a row is one press of Enter,
 //! the ⋯ button or a right click away.
 //!
+//! Before anything is typed it is a grid of tiles, in the manner of SuperDuperUltraLauncher's trigger page: one tile
+//! per thing search can do (sites, files, conversion, web, PowerShell, controls, and the panels of the app), each in
+//! its colour with its name, a line about it and the keys that lead there. Arrows move through them, Enter takes one.
+//!
 //! `crate::search` decides what goes in the list; this file only paints it: every kind has a colour, the letters that
 //! matched are lit, and the footer says what Enter will do to the chosen row.
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::{Align, TextStyle};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 14.0;
 pub const ROWS: usize = 6;
-const W: f32 = 620.0;
+const W: f32 = 500.0;
 const FIELD_H: f32 = 46.0;
 const ROW: f32 = 46.0;
 const FOOT: f32 = 22.0;
-/// Halo, two lines, the example cards and the sign hint, before anything is typed.
-const EMPTY_H: f32 = 200.0;
+/// The tile grid before anything is typed: three columns of four.
+pub const TILE_COLS: usize = 3;
+const TILE_H: f32 = 112.0;
+const TILE_GAP: f32 = 8.0;
+const EMPTY_H: f32 = 4.0 * TILE_H + 3.0 * TILE_GAP;
 
 fn query(st: &State) -> &str {
     st.draft(Field::Search).trim()
@@ -78,7 +86,7 @@ pub fn draw(ui: &mut Ui) {
     search_field(ui, a.cut_top(FIELD_H));
     a.cut_top(10.0);
     if query(st).is_empty() {
-        examples(ui, a);
+        tiles(ui, a);
     } else {
         results(ui, a);
     }
@@ -131,43 +139,93 @@ fn search_field(ui: &mut Ui, r: Rect) {
     ui.edit(inner, Field::Search, placeholder, 15.0);
 }
 
-/// Nothing typed yet: what this box finds, in two rows of compact cards. Clicking one searches for it at once.
-fn examples(ui: &mut Ui, mut a: Rect) {
-    let c = ui.c;
-    let halo = rect(a.cx() - 20.0, a.y + 2.0, 40.0, 40.0);
-    ui.p.fill(halo, 20.0, soft(&c, c.accent, 0.15));
-    ui.p.stroke(halo, 20.0, 1.0, c.accent.alpha(0.22));
-    ui.p.icon(g::SEARCH, halo.center(26.0, 26.0), 17.0, c.accent);
-    ui.center(tr("Search apps, files and the web"), rect(a.x, a.y + 50.0, a.w, 20.0), 14.5, 600, c.text);
-    ui.center(tr("Also finds to-dos, copied things, notifications and controls."), rect(a.x, a.y + 72.0, a.w, 16.0), 11.5, 400, c.dim);
-    a.cut_top(100.0);
-    let rows: [(char, Tint, &str); 6] = [
-        (g::GLOBE, Tint::Cool, "gh"),
-        (g::CALC, Tint::Warm, "10 km to mi"),
-        (g::CODE, Tint::Warm, "> Get-Date"),
-        (g::SEARCH, Tint::Pink, ":rust"),
-        (g::WIFI[4], Tint::Cool, "wifi"),
-        (g::TEXT, Tint::Pink, "一言"),
-    ];
-    let gap = 8.0;
-    let grid_w = 520.0f32.min(a.w);
-    let left = a.cx() - grid_w / 2.0;
-    let cell = (grid_w - 2.0 * gap) / 3.0;
-    for (k, (glyph, tint, example)) in rows.into_iter().enumerate() {
-        let r = rect(left + (k % 3) as f32 * (cell + gap), a.y + (k / 3) as f32 * 38.0, cell, 32.0);
-        ui.p.fill(r, 10.0, c.card);
-        ui.p.stroke(r, 10.0, 1.0, c.line);
-        ui.spot(r, example, 10.0, Act::SearchExample(example.into()));
-        let col = tint_color(&c, tint);
-        let mut q = r.inset(8.0, 0.0);
-        let tile = q.cut_left(22.0).center(22.0, 22.0);
-        ui.p.fill(tile, 6.5, soft(&c, col, 0.18));
-        ui.p.icon(glyph, tile, 11.0, col);
-        q.cut_left(8.0);
-        ui.text(example, q, 12.0, 600, c.text);
+/// One tile of the trigger page: a thing search can do, in its colour.
+pub struct Feature {
+    pub glyph: char,
+    pub tint: Tint,
+    /// English key of its name and of the line about it.
+    pub name: &'static str,
+    pub desc: &'static str,
+    /// Keys or words that lead there, shown as small key caps under the line.
+    pub keys: &'static [&'static str],
+    pub act: Act,
+}
+
+impl Feature {
+    /// The example it puts into the box, when it is a tile that types rather than one that opens a panel.
+    #[cfg(test)]
+    fn act_matches_example(&self) -> Option<&str> {
+        match &self.act {
+            Act::SearchExample(s) => Some(s.as_str()),
+            _ => None,
+        }
     }
-    a.cut_top(38.0 * 2.0 + 2.0);
-    ui.center(tr("Signs: + files · : web · > PowerShell · @alias tile"), rect(a.x, a.y + 2.0, a.w, 16.0), 11.0, 400, c.faint);
+}
+
+/// The twelve tiles of the empty Search panel, row by row. Typing ones fill the box with an example; the others go
+/// straight to the panel they stand for (Start, the clipboard list, the to-do list, notifications, quick settings).
+pub fn features() -> Vec<Feature> {
+    vec![
+        Feature { glyph: g::GLOBE, tint: Tint::Cool, name: "Sites", desc: "By name, tag or domain", keys: &["gh", "b站"], act: Act::SearchExample("gh".into()) },
+        Feature { glyph: g::FILE, tint: Tint::Mint, name: "Files", desc: "Everything & the Windows index", keys: &["+"], act: Act::SearchExample("+report".into()) },
+        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Convert", desc: "Units and measures", keys: &["10 km to mi"], act: Act::SearchExample("10 km to mi".into()) },
+        Feature { glyph: g::SEARCH, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":rust".into()) },
+        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample("> Get-Date".into()) },
+        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Controls", desc: "Wi-Fi, sound, dark mode", keys: &["wifi"], act: Act::SearchExample("wifi".into()) },
+        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", desc: "Tick off a task", keys: &[], act: Act::OpenHome(Tab::Todo) },
+        Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", desc: "What you copied", keys: &["Win+V"], act: Act::Open(What::Clips) },
+        Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", desc: "What you missed", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
+        Feature { glyph: g::TEXT, tint: Tint::Pink, name: "A quote", desc: "One quote to copy", keys: &["一言"], act: Act::SearchExample("一言".into()) },
+        Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", desc: "Pinned apps, recents", keys: &["Win"], act: Act::Open(What::Start) },
+        Feature { glyph: g::SETTINGS, tint: Tint::Accent, name: "Quick settings", desc: "Wi-Fi, sound & more", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
+    ]
+}
+
+/// Nothing typed yet: the trigger page. Three by four tiles, each in the colour of its kind; the chosen one wears
+/// the ring (arrows move it, Enter takes it, a click takes any).
+fn tiles(ui: &mut Ui, a: Rect) {
+    let c = ui.c;
+    let list = features();
+    let sel = ui.st.selected.min(list.len().saturating_sub(1));
+    let cell = (a.w - (TILE_COLS as f32 - 1.0) * TILE_GAP) / TILE_COLS as f32;
+    for (i, f) in list.iter().enumerate() {
+        let r = rect(a.x + (i % TILE_COLS) as f32 * (cell + TILE_GAP), a.y + (i / TILE_COLS) as f32 * (TILE_H + TILE_GAP), cell, TILE_H);
+        let col = tint_color(&c, f.tint);
+        ui.p.fill_gradient(r, 16.0, &[(0.0, soft(&c, col, 0.20)), (1.0, soft(&c, col, 0.05))], false);
+        ui.p.stroke(r, 16.0, 1.0, c.line);
+        if i == sel {
+            ui.out.ring = Some((r, 16.0));
+        }
+        let (name, desc) = (tr(f.name), tr(f.desc));
+        ui.spot(r, &format!("{name}: {desc}"), 16.0, f.act.clone());
+        // The sign, in its own tile of colour.
+        let ic = rect(r.cx() - 17.0, r.y + 10.0, 34.0, 34.0);
+        ui.p.fill(ic, 11.0, soft(&c, col, 0.24));
+        ui.p.icon(f.glyph, ic, 17.0, col);
+        ui.center(name, rect(r.x + 5.0, r.y + 46.0, r.w - 10.0, 17.0), 12.5, 700, c.text);
+        // A line or two about it, centred.
+        let dw = r.w - 14.0;
+        let dx = rect(r.x + 7.0, r.y + 64.0, dw, 27.0);
+        let dh = ui.p.shared().measure(desc, 10.0, 400, Some(dw)).1.min(26.0) + 1.0;
+        ui.p.clip(rect(dx.x, dx.y, dw, 27.0));
+        ui.p.text(desc, rect(dx.x, dx.y, dw, dh), TextStyle { size: 10.0, weight: 400, align: Align::Center, color: c.dim, wrap: true });
+        ui.p.unclip();
+        // The keys that lead there, as small caps in the colour, centred under the line.
+        if !f.keys.is_empty() {
+            let kh = 16.0;
+            let gap = 4.0;
+            let widths: Vec<f32> = f.keys.iter().map(|k| ui.p.measure(k, 9.5, 600) + 10.0).collect();
+            let total = widths.iter().sum::<f32>() + gap * (f.keys.len() as f32 - 1.0);
+            let mut x = r.cx() - total / 2.0;
+            for (k, w) in f.keys.iter().zip(widths) {
+                let kr = rect(x, r.bottom() - 8.0 - kh, w, kh);
+                ui.p.fill(kr, 5.0, soft(&c, col, 0.26));
+                ui.p.stroke(kr, 5.0, 1.0, col.alpha(0.35));
+                ui.center(k, kr, 9.5, 600, if c.dark { c.text } else { col });
+                x += w + gap;
+            }
+        }
+    }
 }
 
 fn results(ui: &mut Ui, mut a: Rect) {
@@ -376,7 +434,10 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
         title_matched(ui, h, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
     } else {
         title_matched(ui, h, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
-        ui.text(&h.sub, rect(t.x, t.y + 22.0, t.w, 16.0), 11.0, 400, c.dim);
+        let sr = rect(t.x, t.y + 22.0, t.w, 16.0);
+        ui.p.clip(sr);
+        ui.text(&h.sub, sr, 11.0, 400, c.dim);
+        ui.p.unclip();
     }
     if let Some(b) = more {
         let label = tr("More actions");
@@ -443,6 +504,26 @@ mod tests {
         let mut other = bare(Act::Mute);
         other.kind = tr("App");
         assert_eq!(switch_state(&st, &other), None);
+    }
+
+    #[test]
+    fn the_trigger_grid_has_a_tile_for_every_way_in() {
+        let f = features();
+        assert_eq!(f.len(), 12);
+        assert_eq!((f[0].name, f[0].act_matches_example()), ("Sites", Some("gh")));
+        // Typing tiles fill the box with a working example; the rest open the panel they stand for.
+        let examples = f.iter().filter_map(|x| x.act_matches_example()).collect::<Vec<_>>();
+        assert_eq!(examples, ["gh", "+report", "10 km to mi", ":rust", "> Get-Date", "wifi", "一言"]);
+        assert!(matches!(f[6].act, Act::OpenHome(Tab::Todo)));
+        assert!(matches!(f[7].act, Act::Open(What::Clips)));
+        assert!(matches!(f[8].act, Act::OpenHome(Tab::Notes)));
+        assert!(matches!(f[10].act, Act::Open(What::Start)));
+        assert!(matches!(f[11].act, Act::Open(What::Quick(Quick::Main))));
+        // Every tile says what it is in words, and the ones led to by keys show them.
+        assert!(f.iter().all(|x| smooth_core::i18n::known(x.name) && smooth_core::i18n::known(x.desc)));
+        assert!(f.iter().any(|x| x.keys.is_empty()) && f.iter().any(|x| x.keys.contains(&"Win+V")));
+        // Three columns of four.
+        assert_eq!(f.len(), TILE_COLS * 4);
     }
 
     #[test]

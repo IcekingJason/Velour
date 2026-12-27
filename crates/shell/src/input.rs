@@ -916,6 +916,25 @@ impl App {
                 }
                 return;
             }
+            // In the trigger grid of the empty Search panel: arrows move through the tiles.
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.panel() == Some(&What::Search) && self.st.draft(Field::Search).trim().is_empty() && self.focus.is_none() && !menu => {
+                let n = crate::views::search::features().len();
+                if n > 0 {
+                    let cols = crate::views::search::TILE_COLS;
+                    let cur = self.st.selected.min(n - 1);
+                    let next = match k {
+                        VK_LEFT => cur.saturating_sub(1),
+                        VK_RIGHT => (cur + 1).min(n - 1),
+                        VK_UP => cur.saturating_sub(cols),
+                        _ => (cur + cols).min(n - 1),
+                    };
+                    if next != cur {
+                        self.st.selected = next;
+                        self.dirty |= topic::SEARCH | topic::VIEW;
+                    }
+                }
+                return;
+            }
             VK_UP | VK_DOWN if self.panel() == Some(&What::Plugin) && self.focus.is_none() && !menu => {
                 let n = self.st.module.as_ref().map_or(0, |p| p.items.len().min(7));
                 if n > 0 {
@@ -958,6 +977,12 @@ impl App {
                     }
                 } else if self.st.field == Some(Field::TileAlias) {
                     self.submit(Field::TileAlias);
+                } else if self.panel() == Some(&What::Search) {
+                    // The trigger grid: Enter takes the chosen tile.
+                    if let Some(f) = crate::views::search::features().get(self.st.selected) {
+                        let act = f.act.clone();
+                        self.act(act, self.keyboard());
+                    }
                 } else if self.panel() == Some(&What::Plugin) {
                     self.module_item(self.st.module_sel, self.keyboard());
                 } else if self.panel() == Some(&What::Start) && self.st.tile_sel.is_some() {
