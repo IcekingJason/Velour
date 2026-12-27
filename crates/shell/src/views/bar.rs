@@ -3,12 +3,13 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::Phase;
+use smooth_core::agents::{Phase, Source};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Number};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::usage::Window;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -16,6 +17,12 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+/// The sprite of the magnifier on the Search button.
+const FIND: &str = "search:";
+/// The sprite of the monitor on the Show desktop button.
+const DESK: &str = "show-desktop:";
+/// The sprite of the list on the background apps (tray) button.
+const TRAY_BUTTON: &str = "background:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -77,8 +84,16 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::Ai if st.cfg.ai.detail == Detail::Rings && st.cfg.ai.number != Number::Trio => Some(s.detail.clone()),
+            Island::ShowDesktop | Island::Search | Island::Background => Some(s.label.clone()),
+            _ => None,
+        };
+        // The Search, Show desktop and background apps buttons are pure icons now, with the sprite giving way when
+        // each is pressed.
+        s.pic = match i {
+            Island::Search => Some(FIND.into()),
+            Island::ShowDesktop => Some(DESK.into()),
+            Island::Background => Some(TRAY_BUTTON.into()),
             _ => None,
         };
     }
@@ -97,8 +112,22 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            let cfg = &st.cfg.ai;
+            let all: Vec<_> = if cfg.number == Number::Trio {
+                let labels = [tr("Rolling"), tr("Week"), tr("Month")];
+                st.accounts
+                    .iter()
+                    .zip(smooth_core::usage::seats(cfg, &st.accounts))
+                    .filter(|x| x.1 == smooth_core::config::Seat::Bar)
+                    .filter_map(|(p, _)| {
+                        let parts: Vec<_> = p.trio(utc(st)).iter().zip(labels).filter_map(|(w, l)| Some(format!("{l} {}", percent(cfg.shown(w.as_ref()?.used / 100.0))))).collect();
+                        (!parts.is_empty()).then(|| format!("{} {}", p.name, parts.join(", ")))
+                    })
+                    .collect()
+            } else {
+                on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect()
+            };
+            let what = if cfg.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -118,14 +147,25 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
+                        To::Agent(source, id) => Act::Agent(*source, id.clone()),
                         To::Update => Act::Open(What::Update),
                     },
                 )
             }
             Pill::Agents => match st.busy_agents()[..] {
-                [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+                [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.source, a.id.clone())),
+                _ => {
+                    let list = st.busy_agents();
+                    let source = list.first().map(|a| a.source);
+                    let same = |s: Source| list.iter().all(|a| a.source == s);
+                    let label = match source {
+                        Some(Source::OpenCode) if same(Source::OpenCode) => "OpenCode",
+                        Some(Source::T3) if same(Source::T3) => "T3 Code",
+                        _ => tr("Agents"),
+                    };
+                    let act = source.and_then(|s| st.agent_app(s)).map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()));
+                    (label.into(), act)
+                }
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
@@ -143,8 +183,48 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         // The search box on the bar: a click grows the Search panel out of it (or opens it above, when panels float).
         Island::Search => Some((tr("Search").into(), Act::Toggle(What::Search))),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Start | Island::Apps | Island::Tray => None,
+        // The background apps panel is its own small anchored panel, outside quick settings.
+        Island::Background => Some((tr("Apps in the background").into(), Act::Toggle(What::Background))),
     }
+}
+
+/// One ring of an account in `Number::Trio`: the arc shows what the setting asks for (what is left or what is
+/// used), while the colour still follows how much has been used so a nearly spent limit stays amber or red.
+fn trio_ring(ai: &Ai, c: &Palette, w: &Window) -> (f32, Color, Color) {
+    let v = (w.used / 100.0).clamp(0.0, 1.0);
+    (ai.shown(v), load_color(c, v), load_track(c, v))
+}
+
+/// One account's three concentric rings for `Number::Trio`: rolling outside, week in the middle, month inside. A slot
+/// the account has no window for leaves its ring out.
+fn trio_glyph(ui: &Ui, r: Rect, trio: &[Option<Window>; 3], ai: &Ai) {
+    let c = ui.c;
+    for (i, (radius, width)) in [(10.4, 2.2), (7.0, 2.2), (3.7, 2.2)].into_iter().enumerate() {
+        let Some(w) = &trio[i] else { continue };
+        let (shown, col, track) = trio_ring(ai, &c, w);
+        ui.p.ring(r.cx(), r.cy(), radius, width, shown, col, track);
+    }
+}
+
+/// The three numbers of `Number::Trio` in ring order, skipping the rings an account does not have.
+fn trio_numbers(st: &State, trio: &[Option<Window>; 3]) -> String {
+    trio.iter().filter_map(|w| Some(percent(st.cfg.ai.shown(w.as_ref()?.used / 100.0)))).collect::<Vec<_>>().join(" / ")
+}
+
+/// The accounts shown on the bar that have at least one of the rolling, week and month windows.
+fn trio_on_bar(st: &State) -> Vec<(&smooth_core::usage::Plan, [Option<Window>; 3])> {
+    let now = utc(st);
+    st.accounts
+        .iter()
+        .zip(smooth_core::usage::seats(&st.cfg.ai, &st.accounts))
+        .filter(|x| x.1 == smooth_core::config::Seat::Bar)
+        .filter_map(|(p, _)| {
+            let trio = p.trio(now);
+            trio.iter().any(|w| w.is_some()).then_some((p, trio))
+        })
+        .take(3)
+        .collect()
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
@@ -257,7 +337,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Background));
         });
     }
     f.gap(5.0);
@@ -268,9 +348,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::Start => return start_button(f, st),
+        Island::Search => return search_button(f, st),
+        Island::Background => return background_button(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop => return desk_button(f, st),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -388,6 +471,37 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
+            // Three rings: every account on the bar shows rolling (outside), week and month (inside) together.
+            if cfg.number == Number::Trio {
+                let rows = trio_on_bar(st);
+                if !rows.is_empty() {
+                    if cfg.detail == Detail::Rings {
+                        // Only rings: the quiet glyph, one per account, centred like the single ring glyph.
+                        f.x = (f.h - 24.0) / 2.0;
+                        for (k, (_, trio)) in rows.iter().enumerate() {
+                            if k > 0 {
+                                f.gap(2.0);
+                            }
+                            f.add(24.0, |ui, r| trio_glyph(ui, r, trio, cfg));
+                        }
+                        f.x += (f.h - 24.0) / 2.0;
+                        return;
+                    }
+                    // Numbers: the three values in ring order; names too when asked for.
+                    for (k, (p, trio)) in rows.iter().enumerate() {
+                        f.gap(if k > 0 { 12.0 } else { 0.0 });
+                        f.add(24.0, |ui, r| trio_glyph(ui, r, trio, cfg));
+                        f.gap(7.0);
+                        if cfg.detail == Detail::Names {
+                            f.text(&p.name, 12.5, 400, c.dim);
+                            f.gap(5.0);
+                        }
+                        let text = trio_numbers(st, trio);
+                        f.sized(&text, "88% / 88% / 88%", 13.0, 600, c.text);
+                    }
+                    return;
+                }
+            }
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
@@ -469,17 +583,51 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The Start button as an island of its own: a round, two-tone mark that hops and grows under the pointer. It can be
+/// dragged anywhere along the bar, away from the apps.
+fn start_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    // The whole island is a 40 px circle, like the desktop and AI buttons; the spot is that circle so pressing
+    // anywhere on it gives way and glows.
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: START.into(), r: r.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        let s = ui.spot(r, tr("Start"), r.h / 2.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.pic = Some(START.into());
+        s.tip = Some(tr("Start").into());
+    });
+}
+
+/// The Search button: a pure icon in the same round, two-tone manner as Start — the lens in the accent, the handle in
+/// its companion tone. No words beside it; the tooltip, the screen reader and its detail say what it is for.
+fn search_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: FIND.into(), r: r.center(icon, icon), draw: Drawn::Search, magnify: true });
+    });
+}
+
+/// The button for apps in the background: a filled two-tone list in a circle like Start and Search. Its panel opens
+/// anchored to it and is never pulled to the middle by the floating-panel setting.
+fn background_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: TRAY_BUTTON.into(), r: r.center(icon, icon), draw: Drawn::Tray, magnify: true });
+    });
+}
+
+/// Show desktop: a filled two-tone monitor in a 40 px circle, the same round button as Start and Search.
+fn desk_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: DESK.into(), r: r.center(icon, icon), draw: Drawn::Desk, magnify: true });
+    });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
@@ -579,9 +727,10 @@ fn pill(f: &mut Flow, st: &State) {
             let list = st.busy_agents();
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
+            let app = st.agent_app(a.source).map(|a| a.id.clone());
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+            f.add(26.0, |ui, r| match &app {
+                Some(id) => ui.picture(&IconRef::App(id.clone()), r.center(26.0, 26.0)),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);
@@ -800,6 +949,55 @@ mod tests {
         // Toggle, so that a click on the box in floating mode closes the panel again.
         assert!(matches!(whole(&st, Island::Search), Some((ref label, Act::Toggle(What::Search))) if label == "Search"));
         assert_eq!(detail(&st, Island::Search), "Search apps, files and the web");
+    }
+
+    #[test]
+    fn the_start_button_is_an_island_and_the_search_button_is_a_pure_icon() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
+        // Start is its own island now, not a mark inside the apps island; its click spot is drawn with its sprite.
+        assert!(whole(&st, Island::Start).is_none());
+        // Start, Search and the background apps button can be switched off in Settings, but kept when on.
+        assert!(!Island::Start.fixed() && !Island::Search.fixed() && !Island::Background.fixed());
+        assert!(Island::Start.kept() && Island::Search.kept() && Island::Background.kept());
+        // Each is a 40 × 40 circle, the same size as Show desktop and the AI button: no slot padding beside them.
+        for i in [Island::Start, Island::Search, Island::Background] {
+            assert_eq!(size(&st, &sh, ctx, i), (H, H), "{i:?}");
+        }
+        // Search still toggles the Search panel over the whole button and keeps its description for screen readers.
+        assert!(matches!(whole(&st, Island::Search), Some((ref l, Act::Toggle(What::Search))) if l == "Search"));
+        assert_eq!(detail(&st, Island::Search), "Search apps, files and the web");
+        assert!(matches!(whole(&st, Island::Background), Some((_, Act::Toggle(What::Background)))));
+        // The Three rings AI option keeps the accounts on the bar whose limits are three rings, not one.
+        let mut st = st;
+        st.cfg.ai.number = Number::Trio;
+        let p = smooth_core::usage::Plan {
+            id: "go".into(),
+            name: "Go".into(),
+            maker: "OpenCode".into(),
+            windows: vec![
+                smooth_core::usage::Window { label: String::new(), used: 10.0, resets_at: 0, length: 5 * 3600 },
+                smooth_core::usage::Window { label: String::new(), used: 40.0, resets_at: 0, length: 7 * 86_400 },
+                smooth_core::usage::Window { label: String::new(), used: 80.0, resets_at: 0, length: 30 * 86_400 },
+            ],
+            ..Default::default()
+        };
+        st.accounts = vec![p];
+        let rows = trio_on_bar(&st);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(trio_numbers(&st, &rows[0].1), "90% / 60% / 20%");
+        assert!(detail(&st, Island::Ai).contains("Rolling 90%") && detail(&st, Island::Ai).contains("Month 20%"));
+        // The rings follow the same choice as the numbers: what is left by default, what is used when asked.
+        let w = smooth_core::usage::Window { label: String::new(), used: 90.0, resets_at: 0, length: 5 * 3600 };
+        let (left, col_left, track_left) = trio_ring(&st.cfg.ai, &st.pal, &w);
+        assert!((left - 0.1).abs() < 1e-6, "90% used leaves 10% in the arc");
+        st.cfg.ai.count = smooth_core::config::Count::Used;
+        let (used, col_used, track_used) = trio_ring(&st.cfg.ai, &st.pal, &w);
+        assert!((used - 0.9).abs() < 1e-6, "what is used fills 90% of the arc");
+        assert_eq!((col_left, track_left), (col_used, track_used), "the warning colours still follow how much is used");
     }
 
     #[test]

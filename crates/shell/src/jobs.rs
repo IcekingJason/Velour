@@ -12,10 +12,11 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -60,6 +61,8 @@ pub enum Msg {
     Shell(u64, Result<String, String>),
     /// Which fetch, and the panel a module made of its answer.
     Plugin(u64, Result<smooth_core::plug::Panel, String>),
+    /// The mobile hotspot's state after asking or switching it.
+    Hotspot(os::hotspot::Status),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -112,24 +115,42 @@ impl Link {
     }
 }
 
-/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads. Pictures the page is
+/// showing right now go to the front of the queue, ahead of pictures somebody scrolled past.
+pub struct Loader(Arc<(Mutex<VecDeque<(String, Option<isize>)>>, Condvar)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
-        let rx = Arc::new(Mutex::new(rx));
+        let queue: Arc<(Mutex<VecDeque<(String, Option<isize>)>>, Condvar)> = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
         for _ in 0..4 {
-            let (rx, link) = (rx.clone(), link.clone());
+            let queue = queue.clone();
+            let link = link.clone();
             thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
+                let (key, window) = {
+                    let (lock, ready) = &*queue;
+                    let mut q = lock.lock().unwrap();
+                    loop {
+                        if let Some(job) = q.pop_front() {
+                            break job;
+                        }
+                        q = ready.wait(q).unwrap();
+                    }
+                };
                 let p = crate::icons::load(&key, window);
                 link.send(Msg::Icon(key, p));
             });
         }
-        Loader(tx)
+        Loader(queue)
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        let (lock, ready) = &*self.0;
+        lock.lock().unwrap().push_back((key, window));
+        ready.notify_one();
+    }
+    /// Queue `key` before whatever was asked for earlier: what is on screen is wanted now.
+    pub fn load_first(&self, key: String, window: Option<isize>) {
+        let (lock, ready) = &*self.0;
+        lock.lock().unwrap().push_front((key, window));
+        ready.notify_one();
     }
 }
 
@@ -329,6 +350,20 @@ pub fn files(link: &Link, query: String, only: bool, indexer: String) {
     });
 }
 
+/// Asks Windows for the mobile hotspot's state.
+pub fn hotspot(link: &Link) {
+    let link = link.clone();
+    thread("hotspot", move || link.send(Msg::Hotspot(os::hotspot::status())));
+}
+/// Turns the mobile hotspot on or off, then reports the state Windows ends up in.
+pub fn set_hotspot(link: &Link, on: bool) {
+    let link = link.clone();
+    thread("hotspot", move || {
+        let _ = os::hotspot::set(on);
+        link.send(Msg::Hotspot(os::hotspot::status()));
+    });
+}
+
 static SUGGESTED: AtomicU64 = AtomicU64::new(0);
 /// What people type after `q`, from Bing. 600 ms at most, and only the last question counts.
 pub fn suggest(link: &Link, q: String) {
@@ -466,8 +501,20 @@ fn t3_files() -> Option<Vec<PathBuf>> {
 pub fn agents(link: &Link) {
     let link = link.clone();
     thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        let t3 = os::agents::root().and_then(|r| os::agents::read(&r));
+        let opencode = os::opencode::agents();
+        if t3.is_none() && opencode.is_none() {
+            link.send(Msg::Agents(None));
+            return;
+        }
+        let mut all = vec![];
+        if let Some(rows) = t3 {
+            all.extend(smooth_core::agents::agents(&rows));
+        }
+        if let Some(mut sessions) = opencode {
+            all.append(&mut sessions);
+        }
+        link.send(Msg::Agents(Some(all)));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.

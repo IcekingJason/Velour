@@ -47,6 +47,16 @@ impl Phase {
     }
 }
 
+/// Where the agent runs, so a click can open its own program and thread link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// A thread of T3 Code.
+    #[default]
+    T3,
+    /// A session of OpenCode.
+    OpenCode,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
     pub id: String,
@@ -54,6 +64,7 @@ pub struct Agent {
     pub project: String,
     pub run: String,
     pub phase: Phase,
+    pub source: Source,
 }
 
 /// The same rules T3 Code itself goes by.
@@ -82,8 +93,11 @@ fn phase(r: &Row) -> Phase {
 
 /// The threads the user has started. When a helper of one of them waits, the thread does.
 pub fn agents(rows: &[Row]) -> Vec<Agent> {
-    let mut out: Vec<Agent> =
-        rows.iter().filter(|r| r.parent.is_empty()).map(|r| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) }).collect();
+    let mut out: Vec<Agent> = rows
+        .iter()
+        .filter(|r| r.parent.is_empty())
+        .map(|r| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r), source: Source::T3 })
+        .collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
         if !asks.waits() {

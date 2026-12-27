@@ -1,16 +1,20 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
-use crate::util::{hwnd, id, text};
+use crate::util::{hwnd, id, reg_bytes, reg_keys, reg_text, reg_u32, take, text};
 use crate::Post;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -27,6 +31,11 @@ pub struct Icon {
     pub hidden: bool,
     callback: u32,
     version: u32,
+    /// How many times an icon that came without a usable picture was tried through its program instead.
+    tries: u8,
+    /// For an icon recovered from Windows' notification settings: the program that owns it. It stands in for a
+    /// program that was already running before Smooth took the tray over and never answered `TaskbarCreated`.
+    pub synthetic: Option<String>,
 }
 
 impl Icon {
@@ -40,6 +49,9 @@ impl Icon {
     }
 
     fn matches(&self, guid: u128, hwnd: isize, uid: u32) -> bool {
+        if self.synthetic.is_some() {
+            return false;
+        }
         if guid != 0 {
             self.guid == guid
         } else {
@@ -123,6 +135,158 @@ struct Clicked {
     place: RECT,
 }
 static CLICKED: Mutex<Option<Clicked>> = Mutex::new(None);
+
+/// Whether a picture has anything visible in it at all.
+fn visible(p: &Pixels) -> bool {
+    p.w > 0 && p.h > 0 && p.bgra.as_chunks::<4>().0.iter().any(|q| q[3] > 12)
+}
+
+/// A stand-in picture for a tray icon whose own handle could not be read: the icon of the program that owns the
+/// window, then the icon of the window itself. Only the notification area uses this; the tray thread has COM ready
+/// for the shell calls.
+fn owner_icon(hwnd: isize) -> Option<Pixels> {
+    if hwnd == 0 {
+        return None;
+    }
+    let pid = window_pid(hwnd);
+    if pid != 0 {
+        if let Some(exe) = crate::util::process_path(pid) {
+            if let Some(p) = crate::apps::icon(&exe, 32).filter(visible) {
+                return Some(p);
+            }
+        }
+    }
+    crate::wins::icon(hwnd).filter(visible)
+}
+
+/// `{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}` or its bare form as a GUID.
+fn parse_guid(s: &str) -> Option<GUID> {
+    let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    (hex.len() == 32).then(|| u128::from_str_radix(&hex, 16).ok()).flatten().map(GUID::from_u128)
+}
+
+fn expand_env(s: &str) -> String {
+    let mut buf = vec![0u16; 1024];
+    loop {
+        let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut buf)) } as usize;
+        if n == 0 {
+            return s.to_string();
+        }
+        if n <= buf.len() {
+            return text(&buf);
+        }
+        buf.resize(n, 0);
+    }
+}
+
+/// A path in Windows' notification settings: `%VAR%\…`, `{FOLDERID}\…`, or a plain path.
+fn resolve_registry_path(raw: &str) -> String {
+    let s = raw.trim().trim_matches('"');
+    let mut full = s.to_string();
+    if let Some(rest) = s.strip_prefix('{') {
+        if let Some(close) = rest.find('}') {
+            if let Some(guid) = parse_guid(&rest[..close]) {
+                if let Ok(base) = unsafe { SHGetKnownFolderPath(&guid, KF_FLAG_DEFAULT, None) } {
+                    let base = take(base);
+                    let tail = s[close + 2..].trim_start_matches(['\\', '/']);
+                    full = if tail.is_empty() { base } else { format!("{}\\{tail}", base.trim_end_matches(['\\', '/'])) };
+                }
+            }
+        }
+    }
+    expand_env(&full)
+}
+
+fn running_processes() -> HashMap<String, Vec<u32>> {
+    let mut out: HashMap<String, Vec<u32>> = HashMap::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                let name = text(&pe.szExeFile).to_lowercase();
+                if !name.is_empty() && pe.th32ProcessID != 0 {
+                    out.entry(name).or_default().push(pe.th32ProcessID);
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+/// Windows 11 remembers every notification-area icon it has seen in `HKCU\Control Panel\NotifyIconSettings`,
+/// with its program and a small PNG snapshot. Programs that were running before Smooth took the tray over and
+/// ignore `TaskbarCreated` (ZeroTier's tray UI, for one) never send themselves to the new tray; recover their icons
+/// from what Windows remembers for as long as their program is still running and its icon did not arrive on its own.
+pub fn recover_missing(real: &[Icon]) -> Vec<Icon> {
+    const SETTINGS: &str = r"Control Panel\NotifyIconSettings";
+    let mut present: HashSet<String> = HashSet::new();
+    for i in real.iter().filter(|i| i.hwnd != 0) {
+        if let Some(p) = crate::util::process_path(window_pid(i.hwnd)) {
+            present.insert(p.to_lowercase());
+        }
+    }
+    let procs = running_processes();
+    if procs.is_empty() {
+        return vec![];
+    }
+    let mut seen = HashSet::new();
+    let mut out = vec![];
+    for key in reg_keys(HKEY_CURRENT_USER, SETTINGS) {
+        let at = format!("{SETTINGS}\\{key}");
+        let Some(raw) = reg_text(HKEY_CURRENT_USER, &at, "ExecutablePath") else { continue };
+        let file = raw.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+        if file.is_empty() || file == "explorer.exe" || !procs.contains_key(&file) || seen.contains(&file) {
+            continue;
+        }
+        let path = resolve_registry_path(&raw);
+        let lower = path.to_lowercase();
+        if path.is_empty() || present.contains(&lower) || seen.contains(&lower) {
+            continue;
+        }
+        let Some(pids) = procs.get(&file) else { continue };
+        // A registry entry can outlive the version of a program that wrote it; only take it for a running program
+        // whose full path matches the one Windows remembers.
+        if !pids.iter().any(|pid| crate::util::process_path(*pid).is_some_and(|p| p.eq_ignore_ascii_case(&path))) {
+            continue;
+        }
+        let Some(bytes) = reg_bytes(HKEY_CURRENT_USER, &at, "IconSnapshot") else { continue };
+        if bytes.is_empty() {
+            continue;
+        }
+        let Some(px) = image::decode(&bytes, 48).ok().filter(visible) else { continue };
+        let tip = reg_text(HKEY_CURRENT_USER, &at, "InitialTooltip").unwrap_or_default().replace(['\r', '\n'], " ");
+        let tip = if tip.trim().is_empty() { crate::util::file_stem(&path) } else { tip };
+        let uid = reg_u32(HKEY_CURRENT_USER, &at, "UID").unwrap_or(0);
+        out.push(Icon {
+            // The same key a real legacy icon of that program would have, so pinning it works either way.
+            pin_key: format!("app:{}:{uid}", crate::util::file_stem(&path).to_lowercase()),
+            uid,
+            tip,
+            image: Some(px.into()),
+            synthetic: Some(path),
+            ..Default::default()
+        });
+        seen.insert(file);
+        seen.insert(lower);
+    }
+    out
+}
+
+/// Keep the current real icons and recompute the recovered stand-ins beside them. Returns whether the list changed.
+fn merge_recovered(icons: &mut Vec<Icon>) -> bool {
+    let mut real: Vec<Icon> = icons.iter().filter(|i| i.synthetic.is_none()).cloned().collect();
+    real.extend(recover_missing(&real));
+    if real == *icons {
+        return false;
+    }
+    *icons = real;
+    true
+}
 
 /// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
 /// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
@@ -216,7 +380,7 @@ impl Restart {
     fn remember(&mut self, i: &Icon, owner: impl Fn(isize) -> u32) {
         // A delete can precede the first tick of a restart. Ignore ordinary deletes
         // while the taskbar from the last tick is still alive.
-        if !i.available() || (self.wait == 0 && owner(self.bar) != 0) {
+        if i.synthetic.is_some() || !i.available() || (self.wait == 0 && owner(self.bar) != 0) {
             return;
         }
         let pid = owner(i.hwnd);
@@ -257,6 +421,8 @@ struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     restart: Restart,
+    /// Timer ticks since the tray took over; recovered icons are merged early and checked once more after a moment.
+    ticks: u32,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -423,9 +589,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
+                    // Read the icon handle the program sent; when that gives nothing usable, take the program's own icon.
+                    let picture = |i: isize| image::from_hicon(HICON(i as _)).filter(visible).or_else(|| owner_icon(r.hwnd));
+                    match apply(&mut host.icons, &r, picture, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
+                            let mut changed = changed;
+                            // A real icon has now arrived from a program whose stand-in was recovered: drop the stand-in.
+                            if r.what <= MODIFY && r.hwnd != 0 {
+                                let exe = window_pid(r.hwnd);
+                                if let Some(exe) = crate::util::process_path(exe) {
+                                    let before = host.icons.len();
+                                    host.icons.retain(|i| i.synthetic.as_ref().is_none_or(|p| !p.eq_ignore_ascii_case(&exe)));
+                                    changed |= before != host.icons.len();
+                                }
+                            }
                             if changed {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
@@ -452,10 +630,44 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
+                    host.ticks = host.ticks.saturating_add(1);
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    let has_synthetic = host.icons.iter().any(|i| i.synthetic.is_some());
+                    let procs = if has_synthetic { Some(running_processes()) } else { None };
+                    let present: HashSet<String> = if has_synthetic {
+                        host.icons
+                            .iter()
+                            .filter(|i| i.synthetic.is_none() && i.hwnd != 0)
+                            .filter_map(|i| crate::util::process_path(window_pid(i.hwnd)))
+                            .map(|p| p.to_lowercase())
+                            .collect()
+                    } else {
+                        HashSet::new()
+                    };
+                    host.icons.retain(|i| {
+                        let Some(path) = &i.synthetic else { return IsWindow(Some(hwnd(i.hwnd))).as_bool() };
+                        let lower = path.to_lowercase();
+                        let file = lower.rsplit(['\\', '/']).next().unwrap_or_default();
+                        !present.contains(&lower)
+                            && procs.as_ref().and_then(|p| p.get(file)).is_some_and(|pids| pids.iter().any(|pid| crate::util::process_path(*pid).is_some_and(|p| p.eq_ignore_ascii_case(path))))
+                    });
+                    let mut changed = n != host.icons.len();
+                    // An icon that arrived without a usable picture gets its program's icon a little later, a few tries.
+                    for i in host.icons.iter_mut().filter(|i| i.synthetic.is_none() && i.image.is_none() && i.tries < 3) {
+                        i.tries += 1;
+                        if let Some(p) = owner_icon(i.hwnd) {
+                            i.image = Some(p.into());
+                            changed = true;
+                        }
+                    }
+                    // Programs already running when Smooth took the tray over and ignoring TaskbarCreated never
+                    // send their icons; recover them from Windows' own notification settings after the first moment
+                    // and check once more after legitimate programs have had time to re-register.
+                    if host.ticks == 1 || host.ticks == 4 {
+                        changed |= merge_recovered(&mut host.icons);
+                    }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    changed.then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -490,7 +702,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default(), ticks: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -702,6 +914,14 @@ mod tests {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[1; 40]), None);
         assert!(parse(&wire(ADD, 1, 0, "a")[..40]).is_some_and(|r| r.tip.is_empty()));
+    }
+    #[test]
+    fn recovered_icons_have_their_own_identity_and_guid_paths_parse() {
+        let synthetic = Icon { synthetic: Some(r"C:\Program Files (x86)\ZeroTier\One\zerotier_desktop_ui.exe".into()), ..Default::default() };
+        assert!(!synthetic.matches(0, 0, 0), "a stand-in never answers a real icon's request");
+        assert!(!synthetic.matches(5, 42, 7));
+        assert!(parse_guid("7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E").is_some());
+        assert_eq!(parse_guid("not a guid"), None);
     }
     #[test]
     fn appbar_wire_layout_matches_windows() {

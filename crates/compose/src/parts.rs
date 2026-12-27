@@ -285,14 +285,16 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    /// Let a visual in a surface that starts `origin` along the bar (pixels) grow up to `max` times while the pointer
+    /// (in the lens' coordinates, also pixels from the left of the screen's page) is near it.
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, origin: f32) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 + o - l.x) / r)";
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
+        e.SetScalarParameter(h!("o"), origin)?;
         v.StartAnimation(h!("Scale"), &e)
     }
     pub fn follow(&self, x: f32) -> Result<()> {

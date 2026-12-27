@@ -183,6 +183,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Search => tr("Search"),
+        Island::Start => tr("Start"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
@@ -193,6 +194,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Background => tr("Apps in the background"),
     }
 }
 
@@ -272,6 +274,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+                // Start, Search and the background apps button are switches too, like the widgets.
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
@@ -355,10 +358,10 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.section("T3 Code");
+            l.section(tr("Agents"));
             l.pick(
                 tr("Agents"),
-                if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
+                if st.t3().is_some() || st.opencode().is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
                 picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
             );
             l.section(tr("From other programs"));
@@ -465,7 +468,11 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
-            l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
+            l.pick(
+                tr("Which limit"),
+                tr("Three rings: rolling, week and month"),
+                picks!(cfg.ai.number, ai.number; tr("Most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week, tr("Three rings") => Number::Trio),
+            );
             let on = cfg.bar.order.contains(&Island::Ai);
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));

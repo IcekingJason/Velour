@@ -9,6 +9,7 @@ extern "system" {
     fn sqlite3_close(db: *mut c_void) -> c_int;
     fn sqlite3_prepare_v2(db: *mut c_void, sql: *const c_char, len: c_int, st: *mut *mut c_void, tail: *mut *const c_char) -> c_int;
     fn sqlite3_bind_int64(st: *mut c_void, i: c_int, v: i64) -> c_int;
+    fn sqlite3_bind_text(st: *mut c_void, i: c_int, s: *const c_char, n: c_int, destructor: isize) -> c_int;
     fn sqlite3_step(st: *mut c_void) -> c_int;
     fn sqlite3_column_count(st: *mut c_void) -> c_int;
     fn sqlite3_column_blob(st: *mut c_void, i: c_int) -> *const c_void;
@@ -33,6 +34,18 @@ impl Db {
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the
     /// question makes no sense there, for example after an update of that program.
     pub fn rows(&self, sql: &CStr, arg: i64) -> Option<Vec<Vec<String>>> {
+        self.query(sql, |st| unsafe {
+            sqlite3_bind_int64(st, 1, arg);
+        })
+    }
+    /// The same with a text `?1`.
+    pub fn rows_text(&self, sql: &CStr, arg: &str) -> Option<Vec<Vec<String>>> {
+        self.query(sql, |st| unsafe {
+            // SQLITE_TRANSIENT (-1) copies the bytes before this call returns.
+            sqlite3_bind_text(st, 1, arg.as_ptr() as *const c_char, arg.len() as c_int, -1);
+        })
+    }
+    fn query(&self, sql: &CStr, bind: impl FnOnce(*mut c_void)) -> Option<Vec<Vec<String>>> {
         let mut st = null_mut();
         let mut out = vec![];
         unsafe {
@@ -40,7 +53,7 @@ impl Db {
                 return None;
             }
             // Refused when there is no `?1`, which is fine.
-            sqlite3_bind_int64(st, 1, arg);
+            bind(st);
             let end = loop {
                 match sqlite3_step(st) {
                     ROW => out.push((0..sqlite3_column_count(st)).map(|i| text(st, i)).collect()),
@@ -75,5 +88,8 @@ mod tests {
         assert_eq!(db.rows(c"SELECT 'zażółć', ?1 + 1, NULL UNION ALL SELECT x'41', 2.5, ''", 41).unwrap(), [["zażółć", "42", ""], ["A", "2.5", ""]]);
         assert!(db.rows(c"SELECT x FROM nothing", 0).is_none());
         assert!(Db::open(Path::new(r"C:\no\such.db")).is_none());
+        // Text parameters bind and copy as UTF-8.
+        assert_eq!(db.rows_text(c"SELECT ?1, 1", "zażółć").unwrap(), [["zażółć", "1"]]);
+        assert!(db.rows_text(c"SELECT x FROM nothing WHERE a = ?1", "a").is_none());
     }
 }

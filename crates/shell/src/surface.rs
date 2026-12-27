@@ -205,6 +205,18 @@ impl Body {
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
+    /// Move the list directly by `by` units of the interface, following a finger without easing.
+    fn pan_by(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
+        let to = (self.scroll + by).clamp(0.0, self.limit());
+        if (to - self.scroll).abs() < 0.01 {
+            return Ok(false);
+        }
+        self.scroll = to;
+        self.paint(cx, w, false)?;
+        glide(&self.scroller, 0.0, -(to * cx.scale).round(), None)?;
+        self.mark(cx.scale, None)?;
+        Ok(true)
+    }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
@@ -322,7 +334,7 @@ impl Page {
         })?;
         self.out = out;
         self.parts(cx)?;
-        self.sprites(cx)?;
+        self.sprites(cx, at)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -443,8 +455,9 @@ impl Page {
         Ok(())
     }
 
-    /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx) -> Result<()> {
+    /// Match the sprites on screen with the ones the view declared: move, change, add, remove. `at`: where this page
+    /// sits on the screen, so that the lens can find a sprite in any island, not only in one of its own.
+    fn sprites(&mut self, cx: &Cx, at: Rect) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
         let list = std::mem::take(&mut self.out.sprites);
@@ -497,7 +510,7 @@ impl Page {
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH, at.x * k)?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -741,18 +754,35 @@ impl Page {
         }
     }
 
-    /// Bring what is selected in the scrolled part into view.
+    /// Bring what is selected, or the field being typed in, into view in the scrolled part.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
-        match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
-            Some((r, b)) => b.show(cx, w, r),
-            None => Ok(()),
+        let Some(b) = self.body.as_mut() else { return Ok(()) };
+        if let Some((r, _)) = b.out.ring {
+            return b.show(cx, w, r);
         }
+        if let Some(f) = cx.st.field {
+            if let Some((_, r, _)) = b.out.edits.iter().find(|(g, ..)| *g == f) {
+                return b.show(cx, w, *r);
+            }
+        }
+        Ok(())
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
+            None => Ok(false),
+        }
+    }
+    /// Whether the page has a list that can scroll.
+    pub fn scrollable(&self) -> bool {
+        self.body.as_ref().is_some_and(|b| b.limit() > 0.0)
+    }
+    /// Follow a finger dragging the scrolled part. Returns whether the list actually moved.
+    pub fn pan(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
+        match self.body.as_mut().filter(|b| b.limit() > 0.0) {
+            Some(b) => b.pan_by(cx, w, by),
             None => Ok(false),
         }
     }
@@ -872,6 +902,10 @@ impl Surface {
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
+    }
+    /// Whether `x`, `y` in this surface's own units falls inside its scrolled list (and that list can scroll).
+    pub fn scrollable_at(&self, x: f32, y: f32) -> bool {
+        self.page.body.as_ref().is_some_and(|b| b.limit() > 0.0 && b.area.contains(x, y))
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let glass = &self.glass;

@@ -53,7 +53,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    (W, ctx.fit(y, 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {

@@ -53,10 +53,10 @@ fn body_most() -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let w = W.min(ctx.w - 24.0);
     if st.clips.is_empty() {
-        return (w, (PAD + FIELD_H + 10.0 + 132.0 + PAD).min(ctx.h - 24.0));
+        return (w, ctx.fit(PAD + FIELD_H + 10.0 + 132.0 + PAD, 24.0));
     }
     let shown = body_height(st).min(body_most());
-    (w, (PAD + FIELD_H + 10.0 + CHIPS_H + 8.0 + shown + 8.0 + FOOT + PAD).min(ctx.h - 24.0))
+    (w, ctx.fit(PAD + FIELD_H + 10.0 + CHIPS_H + 8.0 + shown + 8.0 + FOOT + PAD, 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -452,7 +452,7 @@ mod tests {
         State::new(Default::default(), look)
     }
     fn ctx(w: f32, h: f32) -> Ctx {
-        Ctx { apps: 0, monitor: 0, w, h }
+        Ctx { apps: 0, monitor: 0, w, h, keyboard: None }
     }
     /// Puts these items straight into the stash, newest first; `push` would fold equal kinds together.
     fn fill(st: &mut State, kinds: Vec<StashKind>) {

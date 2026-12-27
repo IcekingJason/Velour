@@ -7,7 +7,7 @@ use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
-use crate::win::{self, Button, Ev};
+use crate::win::{self, Button, Ev, PointerEvent, PointerKind, PointerPhase};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -56,6 +56,49 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// How far a finger may wander before a touch becomes a drag or a pan.
+const TOUCH_SLOP: f32 = 8.0;
+/// How long a finger (or pen tip) rests before its press becomes a right click.
+const LONG_PRESS_MS: u64 = 480;
+/// A flick at least this fast (interface units per millisecond) keeps scrolling after the finger lifts.
+const FLING_MIN: f32 = 0.14;
+/// How quickly a fling slows down (per millisecond).
+const FLING_FRICTION: f32 = 0.0055;
+
+/// The touch or pen contact that is currently driving the pointer.
+#[derive(Clone, Copy, Debug)]
+pub struct Touch {
+    pub id: u32,
+    pub kind: PointerKind,
+    pub win: isize,
+    /// Desktop units of the interface where the contact started and where it was last seen.
+    pub start: (f32, f32),
+    pub last: (f32, f32),
+    pub moved: f32,
+    pub right: bool,
+    /// A second finger came down during this contact: it becomes a gesture, not a click.
+    pub multi: bool,
+    /// A long press already turned this contact into a right click; the lift must not click again.
+    pub consumed: bool,
+    /// The surface that is being scrolled by dragging its body, if the finger started panning.
+    pub pan: Option<Slot>,
+    /// A scrollable list under the point where the contact began, even in a gap between its rows.
+    pub scroll: Option<Slot>,
+    /// Vertical scroll velocity in interface units per millisecond.
+    pub vy: f32,
+    pub last_at: Instant,
+    /// The Windows pointer time of the last move.
+    pub last_time: u32,
+}
+
+/// A scroll that keeps going after a touch flick.
+#[derive(Clone, Copy, Debug)]
+pub struct Fling {
+    pub win: isize,
+    pub slot: Slot,
+    pub vy: f32,
+    pub at: Instant,
+}
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -73,8 +116,9 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y) => self.press(h, b, x, y),
-            Ev::Release(h, b, x, y) => self.release(h, b, x, y),
+            Ev::Press(h, b, x, y) => self.press(h, b, x, y, false),
+            Ev::Release(h, b, x, y) => self.release(h, b, x, y, false),
+            Ev::Pointer(e) => self.pointer_event(e),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
@@ -250,7 +294,10 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
-        let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        // The icons that grow under the pointer: the app buttons and the round Start, Search, background apps and
+        // Show desktop buttons.
+        let lifts = |slot: Slot| matches!(slot, Slot::Bar(Island::Apps | Island::Start | Island::Search | Island::Background | Island::ShowDesktop));
+        let over_apps = hit.as_ref().is_some_and(|h| lifts(h.1));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -265,7 +312,7 @@ impl App {
                 if let Slot::Bar(i) = slot {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
-                if slot == Slot::Bar(Island::Apps) {
+                if lifts(slot) {
                     self.screens[k].magnify(None, self.motion);
                 }
             }
@@ -275,7 +322,8 @@ impl App {
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
-            if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
+            let was_on = was.as_ref().is_some_and(|w| w.0 == win && lifts(w.1));
+            if over_apps && !was_on {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
@@ -360,7 +408,11 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, pointer: bool) {
+        // Touching a flipping list stops it where it is.
+        if self.fling.take().is_some() {
+            self.cancel(Tick::Fling);
+        }
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             // Any other button means "never mind".
@@ -400,7 +452,10 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
-        win::capture(Some(h));
+        // Touch and pen contacts are captured by the pointer system; only the mouse needs mouse capture.
+        if !pointer {
+            win::capture(Some(h));
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -445,7 +500,7 @@ impl App {
         }
     }
 
-    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32, pointer: bool) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             self.moved(h, sx, sy);
@@ -453,7 +508,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
-        win::capture(None);
+        if !pointer {
+            win::capture(None);
+        }
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
@@ -467,30 +524,12 @@ impl App {
                 let at = At { monitor, slot, from, x, y };
                 match button {
                     Button::Left => self.act(spot.act, at),
-                    Button::Right => {
-                        // The menu is about this one, so the card next to the results should be too.
-                        if let Act::Result(i) = spot.act {
-                            self.st.selected = i;
-                            self.st.hit_action = None;
-                            self.dirty |= topic::SEARCH;
-                        }
-                        let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
-                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
-                                let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
-                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
-                                Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
-                            }
-                            _ => spot.alt,
-                        };
-                        self.act(act, at);
-                    }
+                    Button::Right => self.right_click(n, slot, place, x, y),
                     Button::Middle => match spot.act {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
-                        _ => {}
+                        _ => {} // any other middle button does nothing
                     },
                 }
             }
@@ -513,6 +552,306 @@ impl App {
             self.point(n, Some((x, y)));
         }
     }
+    /// A right click (or a long press, or a pen barrel button) on a place of the screen.
+    fn right_click(&mut self, n: usize, slot: Slot, place: Place, x: f32, y: f32) {
+        let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        // The menu is about this one, so the card next to the results should be too.
+        if let Act::Result(i) = spot.act {
+            self.st.selected = i;
+            self.st.hit_action = None;
+            self.dirty |= topic::SEARCH;
+        }
+        let act = match (&spot.alt, slot) {
+            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
+                let Some(icon) = self.st.tray.get(*i) else { return };
+                let pid = smooth_platform::tray::owner_pid(icon);
+                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
+            }
+            _ => spot.alt,
+        };
+        self.act(act, At { monitor: self.screens[n].m.id, slot, from, x, y });
+    }
+
+    // Touch and pen.
+
+    fn touch_keyboard(&self) {
+        if self.run.hands_off {
+            return;
+        }
+        util::thread("touch keyboard", || {
+            if !smooth_platform::ime::touch_keyboard_open() {
+                let _ = smooth_platform::ime::touch_keyboard();
+            }
+        });
+    }
+
+    fn pointer_event(&mut self, e: PointerEvent) {
+        match e.phase {
+            PointerPhase::Down => self.pointer_down(e),
+            PointerPhase::Move => self.pointer_move(e),
+            PointerPhase::Up => self.pointer_up(e),
+            PointerPhase::Cancel => self.pointer_cancel(e.id),
+            PointerPhase::Hover => {
+                // A hovering pen moves the highlight and tooltips like a mouse would.
+                if e.kind == PointerKind::Pen && self.touch.is_none() && matches!(self.grab, Grab::None) {
+                    self.moved(e.window, e.x, e.y);
+                }
+            }
+            PointerPhase::Leave => {
+                if e.kind == PointerKind::Pen && self.touch.is_none() && matches!(self.grab, Grab::None) && !self.run.hands_off {
+                    if let Some(n) = self.index(e.window) {
+                        self.point(n, None);
+                    }
+                }
+            }
+            PointerPhase::Wheel(delta) => {
+                if delta != 0 {
+                    if self.fling.take().is_some() {
+                        self.cancel(Tick::Fling);
+                    }
+                    self.wheel(e.window, delta, e.x, e.y);
+                }
+            }
+        }
+    }
+
+    fn pointer_down(&mut self, e: PointerEvent) {
+        if self.contacts.contains(&e.id) {
+            return;
+        }
+        // A pen taking over while a palm rests on the screen, or a second finger during a touch.
+        if let Some(t) = self.touch {
+            if e.kind == PointerKind::Pen && t.kind == PointerKind::Touch {
+                self.pointer_cancel(t.id);
+                self.contacts.clear();
+            } else {
+                self.contacts.push(e.id);
+                if let Some(t) = &mut self.touch {
+                    t.multi = true;
+                }
+                self.cancel(Tick::LongPress);
+                return;
+            }
+        }
+        if !self.contacts.is_empty() {
+            // An earlier contact is still down (the active one was cancelled); wait until all of them lift.
+            self.contacts.push(e.id);
+            return;
+        }
+        let Some(n) = self.index(e.window) else { return };
+        let (x, y) = self.screens[n].desktop_point(e.x, e.y);
+        if self.fling.take().is_some() {
+            self.cancel(Tick::Fling);
+        }
+        let button = if e.right { Button::Right } else { Button::Left };
+        let field_before = self.st.field;
+        let scroll = self.screens[n].scroll_target(x, y);
+        let now = Instant::now();
+        self.touch = Some(Touch {
+            id: e.id,
+            kind: e.kind,
+            win: e.window,
+            start: (x, y),
+            last: (x, y),
+            moved: 0.0,
+            right: e.right,
+            multi: false,
+            consumed: false,
+            pan: None,
+            scroll,
+            vy: 0.0,
+            last_at: now,
+            last_time: e.time,
+        });
+        self.contacts.push(e.id);
+        if button == Button::Left {
+            self.later(Tick::LongPress, LONG_PRESS_MS);
+        }
+        self.press(e.window, button, e.x, e.y, true);
+        // Tapping a text box with a finger or pen brings up the touch keyboard when it is not already there.
+        if button == Button::Left && self.st.field.is_some() && (self.st.field != field_before || matches!(self.grab, Grab::Text(..))) {
+            self.touch_keyboard();
+        }
+    }
+
+    fn pointer_move(&mut self, e: PointerEvent) {
+        let Some(mut t) = self.touch else { return };
+        // A second finger cancels a plain tap or drag, but the first finger may keep scrolling the list it started.
+        if t.id != e.id || t.consumed || (t.multi && t.pan.is_none()) {
+            return;
+        }
+        let Some(n) = self.index(e.window) else { return };
+        let (x, y) = self.screens[n].desktop_point(e.x, e.y);
+        let now = Instant::now();
+        let dt = e.time.wrapping_sub(t.last_time) as f32;
+        let prev = t.last;
+        if dt > 0.0 && dt < 300.0 {
+            let v = (y - prev.1) / dt;
+            t.vy = (t.vy * 0.55 + v * 0.45).clamp(-6.0, 6.0);
+        }
+        t.last = (x, y);
+        t.last_at = now;
+        t.last_time = e.time;
+        t.moved = t.moved.max((x - t.start.0).hypot(y - t.start.1));
+        let mut start_pan = false;
+        if t.pan.is_none() && !t.right {
+            let (dx, dy) = (x - t.start.0, y - t.start.1);
+            match self.grab {
+                Grab::Press { win, slot, place, take, .. } if win == e.window => {
+                    let scrollable = self.screens[n].surface(slot).is_some_and(|s| s.page.scrollable());
+                    if wants_pan(dx, dy, t.moved, take.is_none(), scrollable) {
+                        // The finger is pulling a scrollable list: let go of the button under it and pan instead.
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::None;
+                        self.point(n, None);
+                        t.pan = Some(slot);
+                        t.vy = 0.0;
+                        start_pan = true;
+                    }
+                }
+                Grab::None => {
+                    // A gap between rows of a scrollable list still scrolls it.
+                    if let Some(slot) = t.scroll {
+                        if wants_pan(dx, dy, t.moved, true, true) {
+                            t.pan = Some(slot);
+                            t.vy = 0.0;
+                            start_pan = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.touch = Some(t);
+        if t.moved > TOUCH_SLOP {
+            self.cancel(Tick::LongPress);
+        }
+        if start_pan {
+            return;
+        }
+        if let Some(slot) = t.pan {
+            let by = -(y - prev.1);
+            if by != 0.0 {
+                let moved = self.screens[n]
+                    .with(&self.st, self.motion, slot, |cx, s| {
+                        let what = s.what.clone();
+                        s.page.pan(cx, &what, by)
+                    })
+                    .and_then(Result::ok)
+                    .unwrap_or(false);
+                if moved {
+                    self.dirty |= topic::VIEW;
+                } else if let Some(t) = &mut self.touch {
+                    t.vy = 0.0;
+                }
+            }
+            return;
+        }
+        self.moved(e.window, e.x, e.y);
+    }
+
+    fn pointer_up(&mut self, e: PointerEvent) {
+        self.contacts.retain(|c| *c != e.id);
+        let Some(t) = self.touch else { return };
+        if t.id != e.id {
+            return;
+        }
+        self.touch = None;
+        self.cancel(Tick::LongPress);
+        let Some(n) = self.index(e.window) else { return };
+        if t.consumed {
+            self.point(n, None);
+            return;
+        }
+        if let Some(slot) = t.pan {
+            self.point(n, None);
+            if self.contacts.is_empty() && t.last_at.elapsed() < Duration::from_millis(140) && t.vy.abs() >= FLING_MIN {
+                self.fling = Some(Fling { win: e.window, slot, vy: -t.vy, at: Instant::now() });
+                self.after(Tick::Fling, 16);
+            }
+            return;
+        }
+        if t.multi {
+            self.let_go();
+            self.point(n, None);
+            return;
+        }
+        let button = if t.right { Button::Right } else { Button::Left };
+        self.release(e.window, button, e.x, e.y, true);
+        if self.index(e.window).is_some() {
+            self.point(n, None);
+        }
+    }
+
+    fn pointer_cancel(&mut self, id: u32) {
+        self.contacts.retain(|c| *c != id);
+        let Some(t) = self.touch else { return };
+        if t.id != id {
+            return;
+        }
+        self.touch = None;
+        self.cancel(Tick::LongPress);
+        if t.pan.is_none() {
+            self.let_go();
+        }
+        if let Some(n) = self.index(t.win) {
+            self.point(n, None);
+        }
+    }
+
+    /// A touch or pen contact has rested long enough on one place: open what a right click would.
+    pub fn long_press(&mut self) {
+        let Some(t) = self.touch else { return };
+        if t.consumed || t.multi || t.right || t.pan.is_some() {
+            return;
+        }
+        let Some(n) = self.index(t.win) else { return };
+        let Grab::Press { win, slot, place, .. } = self.grab else { return };
+        if win != t.win || t.moved > TOUCH_SLOP {
+            return;
+        }
+        self.squeeze(n, slot, false);
+        self.feel(n, slot, place, None);
+        self.grab = Grab::None;
+        if let Some(t) = &mut self.touch {
+            t.consumed = true;
+        }
+        self.right_click(n, slot, place, t.last.0, t.last.1);
+    }
+
+    /// One step of a list still coasting after a flick.
+    pub fn fling_tick(&mut self) {
+        let Some(f) = self.fling.take() else { return };
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(f.at).as_secs_f32() * 1000.0;
+        if dt <= 0.0 {
+            self.fling = Some(f);
+            self.after(Tick::Fling, 8);
+            return;
+        }
+        let Some(n) = self.index(f.win) else { return };
+        let dt = dt.min(32.0);
+        let by = f.vy * dt;
+        let moved = self.screens[n]
+            .with(&self.st, self.motion, f.slot, |cx, s| {
+                let what = s.what.clone();
+                s.page.pan(cx, &what, by)
+            })
+            .and_then(Result::ok)
+            .unwrap_or(false);
+        if moved {
+            self.dirty |= topic::VIEW;
+        }
+        let vy = fling_speed(f.vy, dt);
+        if moved && vy.abs() >= 0.03 {
+            self.fling = Some(Fling { vy, at: now, ..f });
+            self.after(Tick::Fling, 16);
+        }
+    }
+
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
         match std::mem::replace(&mut self.grab, Grab::None) {
@@ -658,6 +997,9 @@ impl App {
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
+        if self.fling.take().is_some() {
+            self.cancel(Tick::Fling);
+        }
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
@@ -672,10 +1014,18 @@ impl App {
             }
             return;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
-        });
+        let scrolled = self.screens[n]
+            .with(&self.st, self.motion, slot, |cx, s| {
+                let what = s.what.clone();
+                s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            })
+            .and_then(Result::ok)
+            .unwrap_or(false);
+        if scrolled {
+            // Painting new strips asked for their pictures; this lets the loader pick them up now, not after some
+            // unrelated event happens to repaint the page.
+            self.dirty |= topic::VIEW;
+        }
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
@@ -749,6 +1099,8 @@ impl App {
         if self.composing() {
             self.cancel_ime();
         }
+        // The field may be in a scrolled part whose top is now below the keyboard.
+        self.reveal = true;
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
@@ -923,6 +1275,7 @@ impl App {
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
+                    self.reveal = true;
                 }
                 return;
             }
@@ -951,6 +1304,7 @@ impl App {
                     if next != cur {
                         self.st.selected = next;
                         self.dirty |= topic::SEARCH | topic::VIEW;
+                        self.reveal = true;
                     }
                 }
                 return;
@@ -985,6 +1339,7 @@ impl App {
                     };
                     self.st.tile_sel = Some(next);
                     self.dirty |= topic::SEARCH | topic::VIEW;
+                    self.reveal = true;
                 }
                 return;
             }
@@ -1116,6 +1471,7 @@ impl App {
             // A field shows its own caret.
             self.show_focus(None);
             self.set_field(Some(f));
+            self.reveal = true;
             return;
         }
         if self.st.field.is_some() && self.st.field != self.home_field() {
@@ -1173,7 +1529,7 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Background) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1244,8 +1600,9 @@ impl App {
                 }
             }
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                // Open the background apps panel, anchored to its own button on the bar, and focus its first icon.
+                self.open(What::Background, Some(self.here()), None);
+                // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
@@ -1498,6 +1855,16 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+/// Whether a touch that started on a pressed control should become a vertical scroll of the list under it.
+fn wants_pan(dx: f32, dy: f32, moved: f32, free: bool, scrollable: bool) -> bool {
+    scrollable && free && moved > TOUCH_SLOP && dy.abs() > dx.abs() * 1.15
+}
+
+/// The speed left after `dt` milliseconds of coasting friction.
+fn fling_speed(vy: f32, dt: f32) -> f32 {
+    vy * (-FLING_FRICTION * dt).exp()
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1532,6 +1899,23 @@ mod tests {
         assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
         assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+    }
+
+    #[test]
+    fn a_vertical_drag_on_a_scrollable_list_pans_instead_of_clicking() {
+        // A mostly vertical pull past the slop inside a free list pans; horizontal pulls and short nudges do not.
+        assert!(wants_pan(2.0, 10.0, 10.2, true, true));
+        assert!(!wants_pan(10.0, 2.0, 10.2, true, true), "a horizontal drag can still move a tile or app");
+        assert!(!wants_pan(2.0, 10.0, 10.2, false, true), "a stash item being dragged out keeps its drag");
+        assert!(!wants_pan(2.0, 10.0, 10.2, true, false), "the bar itself has nothing to scroll");
+        assert!(!wants_pan(2.0, 6.0, 6.3, true, true));
+    }
+
+    #[test]
+    fn a_fling_slows_down_and_keeps_its_sign() {
+        assert!(fling_speed(1.0, 16.0) < 1.0 && fling_speed(1.0, 16.0) > 0.8);
+        assert!(fling_speed(-1.0, 16.0) < 0.0 && fling_speed(-1.0, 16.0).abs() < 1.0);
+        assert_eq!(fling_speed(0.0, 16.0), 0.0);
     }
 
     #[test]

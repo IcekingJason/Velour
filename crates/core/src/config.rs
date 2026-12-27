@@ -26,8 +26,9 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
-    /// Which limit of an account stands for all of them.
-    Number { Fullest, Session, Week }
+    /// Which limit of an account stands for all of them. `Trio` shows the rolling, week and month windows together as
+    /// three concentric rings.
+    Number { Fullest, Session, Week, Trio }
 );
 choice!(
     /// What the numbers and rings of the AI limits stand for.
@@ -96,6 +97,10 @@ pub enum Island {
     Pill,
     /// The search box on the bar: opens the Search panel.
     Search,
+    /// The Start button, an island of its own so it can stand wherever the user drags it.
+    Start,
+    /// The button for apps in the background (notification area icons), with a small panel of its own.
+    Background,
     Apps,
     Memory,
     Cpu,
@@ -112,8 +117,10 @@ pub enum Island {
 impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
+        Island::Background,
         Island::Pill,
         Island::Search,
+        Island::Start,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -126,9 +133,15 @@ impl Island {
         Island::Tray,
         Island::ShowDesktop,
     ];
-    /// The pill, the search box and the apps are the bar itself; the rest can be switched off.
+    /// The pill and the status island are the bar itself; the apps take what the rest leave. `Start`, `Search` and
+    /// `Background` can be switched off in the settings, but are not the ones given up when the bar is crowded.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Search | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status)
+    }
+    /// Kept when the bar is short (if the user has it switched on): the Start, Search and background apps buttons
+    /// are as important as the fixed islands.
+    pub fn kept(self) -> bool {
+        self.fixed() || matches!(self, Island::Start | Island::Search | Island::Background)
     }
 }
 
@@ -270,6 +283,14 @@ pub struct Bar {
     pub start_pins: Option<Vec<StartPin>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Layout version for islands that used to be fixed and are now switches (Start, Search, Background). Old
+    /// configs have no such key: the three are put back once, then a later switch-off stays off.
+    #[serde(default = "legacy_islands")]
+    pub islands_version: Option<u8>,
+}
+
+fn legacy_islands() -> Option<u8> {
+    None
 }
 
 impl Bar {
@@ -414,7 +435,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Search, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Background, Pill, Search, Start, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -431,6 +452,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            islands_version: Some(2),
         }
     }
 }
@@ -544,10 +566,25 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        // Settings from before the search box have no place for it: it goes right after the pill, before the apps.
-        if !self.bar.order.contains(&Island::Search) {
-            let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len() / 2, |p| p + 1);
-            self.bar.order.insert(at, Island::Search);
+        // Settings from before the Start, Search and background apps buttons could be switched off have no place
+        // for whichever of them was missing: they were always on then, so put each back once. A config that has
+        // seen this version keeps whatever the user chose.
+        if self.bar.islands_version.is_none() {
+            if !self.bar.order.contains(&Island::Search) {
+                let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len() / 2, |p| p + 1);
+                self.bar.order.insert(at, Island::Search);
+            }
+            // Start goes right before the apps, where it used to stand, and may then be dragged anywhere.
+            if !self.bar.order.contains(&Island::Start) {
+                let at = self.bar.order.iter().position(|i| *i == Island::Apps).unwrap_or(self.bar.order.len());
+                self.bar.order.insert(at, Island::Start);
+            }
+            // The background apps button sits right after the clock and status, where Windows keeps the tray.
+            if !self.bar.order.contains(&Island::Background) {
+                let at = self.bar.order.iter().position(|i| *i == Island::Status).map_or(self.bar.order.len(), |p| p + 1);
+                self.bar.order.insert(at, Island::Background);
+            }
+            self.bar.islands_version = Some(2);
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -656,13 +693,38 @@ mod tests {
         let c = Config::default();
         let order = &c.bar.order;
         assert_eq!(order.iter().position(|i| *i == Island::Search), order.iter().position(|i| *i == Island::Pill).map(|p| p + 1));
-        assert!(Island::Search.fixed());
-        // Settings written before it existed get it next to the pill, once.
+        assert_eq!(order.iter().position(|i| *i == Island::Start), order.iter().position(|i| *i == Island::Apps).map(|p| p - 1), "Start stands right before the apps by default");
+        assert!(Island::Search.kept() && Island::Start.kept() && Island::Background.kept());
+        assert!(!Island::Search.fixed() && !Island::Start.fixed() && !Island::Background.fixed(), "all three can be switched off in Settings");
+        let bg = order.iter().position(|i| *i == Island::Background).unwrap();
+        assert_eq!(bg, order.iter().position(|i| *i == Island::Status).unwrap() + 1, "the background apps button stands right after the status by default");
+        // Settings written before they existed get each of them once: Search next to the pill, Start before the
+        // apps, Background right after the status.
         let old = Config::parse("[bar]\norder = [\"cpu\", \"pill\", \"apps\", \"status\"]");
-        assert_eq!(old.bar.order, [Island::Cpu, Island::Pill, Island::Search, Island::Apps, Island::Status]);
+        assert_eq!(old.bar.order, [Island::Cpu, Island::Pill, Island::Search, Island::Start, Island::Apps, Island::Status, Island::Background]);
         let again = Config::parse(&toml::to_string_pretty(&old).unwrap());
         assert_eq!(again.bar.order.iter().filter(|i| **i == Island::Search).count(), 1);
-        assert_eq!(Config::parse("[bar]\norder = [\"pill\"]").bar.order, [Island::Status, Island::Pill, Island::Search, Island::Apps]);
+        assert_eq!(Config::parse("[bar]\norder = [\"pill\"]").bar.order, [Island::Status, Island::Background, Island::Pill, Island::Search, Island::Start, Island::Apps]);
+        // A button the user has dragged somewhere else stays there, and is not added twice.
+        let moved = Config::parse("[bar]\norder = [\"start\", \"pill\", \"search\", \"apps\", \"status\"]");
+        assert_eq!(moved.bar.order, [Island::Start, Island::Pill, Island::Search, Island::Apps, Island::Status, Island::Background]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&moved).unwrap()).bar.order, moved.bar.order);
+        // Once the layout has seen this version, switching Start, Search or the background button off keeps it
+        // off through repair and reload.
+        let mut off = Config::parse("[bar]\nislands_version = 2\norder = [\"pill\", \"apps\", \"status\"]");
+        off.repair();
+        assert_eq!(off.bar.order.iter().filter(|i| matches!(i, Island::Start | Island::Search | Island::Background)).count(), 0);
+        let text = toml::to_string_pretty(&off).unwrap();
+        assert!(text.contains("islands_version = 2"), "{text}");
+        assert_eq!(Config::parse(&text).bar.order, off.bar.order);
+    }
+
+    #[test]
+    fn the_ai_limit_choice_includes_three_concentric_rings() {
+        assert_eq!(Config::default().ai.number, Number::Fullest);
+        let c = Config::parse("[ai]\nnumber = \"trio\"\n");
+        assert_eq!(c.ai.number, Number::Trio);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).ai.number, Number::Trio);
     }
 
     #[test]

@@ -68,13 +68,33 @@ fn drawer(st: &State) -> f32 {
     }
 }
 
+/// The rows the result list wants: two lines when nothing matched, otherwise the hits that fit, up to six.
+fn rows(st: &State) -> f32 {
+    if st.results.is_empty() {
+        2.0
+    } else {
+        st.results.len().min(ROWS) as f32
+    }
+}
+
+/// The height of the list under the box, whether it shows results or the trigger grid.
+fn body_height(st: &State) -> f32 {
+    if query(st).is_empty() {
+        EMPTY_H
+    } else {
+        rows(st) * ROW + drawer(st)
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let w = W.min(ctx.w - 24.0);
-    if query(st).is_empty() {
-        return (w, PAD + FIELD_H + 10.0 + EMPTY_H + PAD);
-    }
-    let rows = if st.results.is_empty() { 2.0 } else { st.results.len().min(ROWS) as f32 };
-    (w, PAD + FIELD_H + 10.0 + rows * ROW + drawer(st) + 8.0 + FOOT + PAD)
+    let want = if query(st).is_empty() {
+        PAD + FIELD_H + 10.0 + body_height(st) + PAD
+    } else {
+        PAD + FIELD_H + 10.0 + body_height(st) + 8.0 + FOOT + PAD
+    };
+    // With the touch keyboard up the list may have less room than it asks for; it scrolls instead.
+    (w, ctx.fit(want, 24.0))
 }
 
 /// The colour of a kind on this theme. The kinds draw on the theme's six tones: quiet semantic pastels normally,
@@ -101,7 +121,18 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     search_field(ui, a.cut_top(FIELD_H));
     a.cut_top(10.0);
-    if query(st).is_empty() {
+    if !query(st).is_empty() {
+        let foot = a.cut_bottom(FOOT);
+        a.cut_bottom(8.0);
+        footer(ui, foot, st.results.get(st.selected));
+    }
+    ui.out.body = Some((a, body_height(st)));
+}
+
+/// The scrolled part under the box: the trigger grid, or the results.
+pub fn body(ui: &mut Ui) {
+    let a = ui.p.area();
+    if query(ui.st).is_empty() {
         tiles(ui, a);
     } else {
         results(ui, a);
@@ -243,10 +274,8 @@ fn tiles(ui: &mut Ui, a: Rect) {
     }
 }
 
-fn results(ui: &mut Ui, mut a: Rect) {
+fn results(ui: &mut Ui, a: Rect) {
     let st = ui.st;
-    let foot = a.cut_bottom(FOOT);
-    a.cut_bottom(8.0);
     if st.results.is_empty() {
         // A bare sign has picked its mode and waits for the words that go after it; anything else simply found
         // nothing. The mode pill and the box already say which sign and what was typed: one short line is enough.
@@ -259,7 +288,6 @@ fn results(ui: &mut Ui, mut a: Rect) {
             Mode::Normal => tr("Nothing found"),
         };
         ui.empty(a, g::SEARCH, title, "");
-        footer(ui, foot, None);
         return;
     }
     let mut y = a.y;
@@ -270,7 +298,6 @@ fn results(ui: &mut Ui, mut a: Rect) {
         row(ui, h, rect(a.x, y, a.w, tall), i, selected);
         y += tall;
     }
-    footer(ui, foot, st.results.get(st.selected));
 }
 
 /// The key caps for what can be done now; Enter carries the name of what it will do to the chosen row.
@@ -643,6 +670,30 @@ mod tests {
     }
 
     #[test]
+    fn search_scrolls_when_the_keyboard_takes_the_bottom() {
+        let mut st = state();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: Some(rect(0.0, 250.0, 1920.0, 830.0)) };
+        // With nothing typed the trigger grid is taller than the room above the keyboard, so it is cut to fit.
+        let (w, h) = size(&st, ctx);
+        assert_eq!(w, W);
+        assert!((h - (250.0 - 24.0)).abs() < 0.01);
+        assert!(body_height(&st) + PAD * 2.0 + FIELD_H + 10.0 > h);
+        // Results too, with the footer and the drawer.
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("gh"));
+        st.results = crate::search::results(&st, "gh");
+        st.selected = 0;
+        let (_, h) = size(&st, ctx);
+        assert!(h <= 250.0 - 24.0 + 0.01);
+        let room = h - PAD * 2.0 - FIELD_H - 10.0 - 8.0 - FOOT;
+        assert!(body_height(&st) > room);
+        // Without a keyboard the panel is as tall as its contents want.
+        let plain = Ctx { keyboard: None, ..ctx };
+        let want = PAD * 2.0 + FIELD_H + 10.0 + body_height(&st) + 8.0 + FOOT;
+        assert!((size(&st, plain).1 - want).abs() < 0.01);
+        assert!(size(&st, plain).1 > h);
+    }
+
+    #[test]
     fn the_trigger_grid_has_a_tile_for_every_way_in() {
         let f = features();
         assert_eq!(f.len(), 12);
@@ -728,7 +779,7 @@ mod tests {
     #[test]
     fn only_the_chosen_row_grows_a_drawer() {
         let mut st = state();
-        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
         // With nothing in the box there is no list and no drawer.
         assert_eq!(drawer(&st), 0.0);
         st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("gh"));

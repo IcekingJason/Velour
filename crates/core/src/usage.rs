@@ -81,7 +81,31 @@ impl Plan {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
+            Number::Trio => self.trio(now).into_iter().flatten().max_by(|a, b| a.used.total_cmp(&b.used)),
         }
+    }
+
+    /// The rolling (shortest, up to a day), weekly (2–10 days) and monthly (more than 10 days) windows, in that order,
+    /// for three concentric rings. A slot the plan has no window for is `None`; when several windows fall in one slot,
+    /// the fullest stands for it. Limits on a single model (`label` set) are left out while there are whole-plan ones.
+    pub fn trio(&self, now: i64) -> [Option<Window>; 3] {
+        let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
+        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
+        let mut out: [Option<Window>; 3] = [None, None, None];
+        for w in from.into_iter().map(|w| w.current(now)) {
+            let days = w.length / DAY;
+            let slot = if days > 10 {
+                2
+            } else if days >= 2 {
+                1
+            } else {
+                0
+            };
+            if out[slot].as_ref().is_none_or(|old| w.used > old.used) {
+                out[slot] = Some(w);
+            }
+        }
+        out
     }
 }
 
@@ -436,12 +460,29 @@ mod tests {
         assert_eq!(p.windows.iter().map(|w| w.length).collect::<Vec<_>>(), [5 * 3600, 7 * DAY, 30 * DAY]);
         assert_eq!(p.windows[0].resets_at, Date::new(2026, 12, 27).days() * DAY + 9 * 3600 + 17 * 60 + 46);
         assert_eq!((p.main(Number::Fullest, 100).unwrap().used, p.main(Number::Session, 100).unwrap().used, p.main(Number::Week, 100).unwrap().used), (100.0, 19.0, 43.0));
+        // Three rings: rolling (5 h) outside, week in the middle, month inside; Trio's single number is the fullest.
+        let used = |t: [Option<Window>; 3]| t.map(|w| w.map(|w| w.used));
+        let trio = p.trio(100);
+        assert_eq!(used(trio.clone()), [Some(19.0), Some(43.0), Some(100.0)]);
+        assert_eq!(trio.map(|w| w.map(|w| w.length)), [Some(5 * 3600), Some(7 * DAY), Some(30 * DAY)]);
+        assert_eq!(p.main(Number::Trio, 100).unwrap().used, 100.0);
         assert!(Ai::default().opencode_go, "on unless switched off");
         for bad in ["", "{}", r#"{"usage":{}}"#, r#"{"usage":{"rolling":{"percent":"x"}}}"#] {
             assert_eq!(opencode_go(bad, 0), None, "{bad}");
         }
         let partial = opencode_go(r#"{"usage":{"rolling":{"status":"ok","percent":150,"resetsAt":"1970-01-01T00:00:10Z"}}}"#, 1).unwrap();
         assert_eq!(partial.windows, [win(100.0, 10, 18000)]);
+        // Only a rolling window: just the outer ring, the other two stay empty.
+        assert_eq!(used(partial.trio(1)), [Some(100.0), None, None]);
+        // Without a window between 2 and 10 days the week slot stays empty instead of borrowing the month.
+        let roll_month = Plan { windows: vec![win(20.0, 0, 5 * 3600), win(90.0, 0, 30 * DAY)], ..Default::default() };
+        assert_eq!(used(roll_month.trio(0)), [Some(20.0), None, Some(90.0)]);
+        // Two windows in one slot: the fuller one stands for it.
+        let twice = Plan { windows: vec![win(10.0, 0, 5 * 3600), win(70.0, 0, 6 * 3600), win(40.0, 0, 7 * DAY)], ..Default::default() };
+        assert_eq!(used(twice.trio(0)), [Some(70.0), Some(40.0), None]);
+        // Without whole-plan windows the labelled ones are all there is to show.
+        let labelled = Plan { windows: vec![win(11.0, 0, 5 * 3600), win(22.0, 0, 7 * DAY)], ..Default::default() };
+        assert_eq!(used(labelled.trio(0)), [Some(11.0), Some(22.0), None]);
     }
     #[test]
     fn reads_the_opencode_go_console() {

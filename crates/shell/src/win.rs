@@ -12,6 +12,7 @@ use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::Pointer::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +20,40 @@ pub enum Button {
     Left,
     Right,
     Middle,
+}
+
+/// The kinds of pointer the shell handles natively: touch contacts and pens (the mouse keeps its own messages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Touch,
+    Pen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerPhase {
+    Down,
+    Move,
+    Up,
+    Hover,
+    Leave,
+    Wheel(i32),
+    Cancel,
+}
+
+/// One native pointer message from a touch screen or a pen. Coordinates are desktop pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerEvent {
+    pub window: isize,
+    pub id: u32,
+    pub kind: PointerKind,
+    pub phase: PointerPhase,
+    pub x: i32,
+    pub y: i32,
+    /// A pen with its barrel button held (or its eraser end touching the screen); acts as a right click.
+    pub right: bool,
+    /// The pointer message time in milliseconds, as Windows reports it; velocity uses it rather than the time the
+    /// message happened to be read, which can be much later when several arrive together.
+    pub time: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +73,8 @@ pub enum Ev {
     Leave(isize),
     Press(isize, Button, i32, i32),
     Release(isize, Button, i32, i32),
+    /// Touch or pen input, delivered as pointer messages rather than promoted mouse clicks.
+    Pointer(PointerEvent),
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
@@ -176,6 +213,59 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Release(me, Button::Middle, sx, sy));
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
+            WM_POINTERACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_POINTERCAPTURECHANGED => {
+                // The pointer id is gone; the input side only needs to know which contact to cancel.
+                push(Ev::Pointer(PointerEvent { window: me, id: (w.0 & 0xffff) as u32, kind: PointerKind::Touch, phase: PointerPhase::Cancel, x: 0, y: 0, right: false, time: 0 }));
+                return LRESULT(0);
+            }
+            // Touch and pen contacts as pointer messages. Handling them here (and not letting them reach
+            // DefWindowProc) keeps Windows from promoting them to mouse clicks and moving the mouse cursor.
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERENTER | WM_POINTERLEAVE | WM_POINTERWHEEL | WM_POINTERHWHEEL => {
+                let id = (w.0 & 0xffff) as u32;
+                let mut ty = PT_POINTER;
+                if GetPointerType(id, &mut ty).is_err() {
+                    return DefWindowProcW(h, m, w, l);
+                }
+                let kind = match ty {
+                    PT_TOUCH => PointerKind::Touch,
+                    PT_PEN => PointerKind::Pen,
+                    // The mouse stays on its classic messages, and touchpads keep their system gestures.
+                    _ => return DefWindowProcW(h, m, w, l),
+                };
+                let mut info = POINTER_INFO::default();
+                if GetPointerInfo(id, &mut info).is_err() {
+                    return LRESULT(0);
+                }
+                let (x, y) = (info.ptPixelLocation.x, info.ptPixelLocation.y);
+                let flags = info.pointerFlags;
+                let mut right = (flags & POINTER_FLAG_SECONDBUTTON).0 != 0;
+                if kind == PointerKind::Pen {
+                    let mut pen = POINTER_PEN_INFO::default();
+                    if GetPointerPenInfo(id, &mut pen).is_ok() {
+                        right |= pen.penFlags & (PEN_FLAG_BARREL | PEN_FLAG_INVERTED | PEN_FLAG_ERASER) != 0;
+                    }
+                }
+                let canceled = (flags & (POINTER_FLAG_CANCELED | POINTER_FLAG_CAPTURECHANGED)).0 != 0;
+                let phase = if canceled {
+                    PointerPhase::Cancel
+                } else {
+                    match m {
+                        WM_POINTERDOWN => PointerPhase::Down,
+                        WM_POINTERUP => PointerPhase::Up,
+                        WM_POINTERUPDATE if (flags & POINTER_FLAG_INCONTACT).0 != 0 => PointerPhase::Move,
+                        WM_POINTERUPDATE | WM_POINTERENTER => PointerPhase::Hover,
+                        WM_POINTERLEAVE => PointerPhase::Leave,
+                        WM_POINTERWHEEL => PointerPhase::Wheel(((w.0 >> 16) & 0xffff) as u16 as i16 as i32),
+                        _ => PointerPhase::Cancel,
+                    }
+                };
+                if m == WM_POINTERHWHEEL {
+                    return LRESULT(0);
+                }
+                push(Ev::Pointer(PointerEvent { window: me, id, kind, phase, x, y, right, time: info.dwTime }));
+                return LRESULT(0);
+            }
             WM_MOUSEWHEEL => {
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }

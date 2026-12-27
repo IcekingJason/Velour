@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::agents::Source;
 use smooth_core::config::Tile;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -12,7 +13,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, display, hotspot, ime, media, net, notify, power, profile, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -265,12 +266,16 @@ impl App {
                 }
                 self.todos_changed();
             }
-            Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
+            Act::Agent(source, id) => {
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Agent(source, id.clone())) {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                let link = match source {
+                    Source::T3 => smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)),
+                    Source::OpenCode => smooth_platform::opencode::link(&id),
+                };
+                if let Some(link) = link {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -327,6 +332,13 @@ impl App {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.act(h.act, at);
                 }
+            }
+            Act::StartFolder(path) => {
+                // Open all apps folder, or close it again; the list keeps its scroll and the sections stay in order.
+                if !self.st.start_open.remove(&path) {
+                    self.st.start_open.insert(path);
+                }
+                self.dirty |= topic::VIEW;
             }
             Act::SearchExample(text) => {
                 // An example on the empty Search panel: it goes into the box and is searched for at once.
@@ -442,6 +454,57 @@ impl App {
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
+            }
+            Act::Hotspot(on) => {
+                if matches!(self.st.hotspot, hotspot::Status::On | hotspot::Status::Off) {
+                    // Windows takes a moment to start or stop sharing; the worker reports the state it ends up in.
+                    self.st.hotspot = hotspot::Status::Busy;
+                    jobs::set_hotspot(&self.link, on);
+                    self.dirty |= topic::NET | topic::POWER;
+                }
+            }
+            Act::Hdr(on) => {
+                let ok = display::set_hdr(on);
+                self.st.hdr = display::hdr();
+                // Which colour profile applies depends on HDR (advanced colour) being on, so read them again.
+                self.st.profiles = profile::snapshot(self.st.monitor);
+                if !ok {
+                    self.say(tr("That did not work"), tr("HDR"));
+                }
+                self.dirty |= topic::POWER;
+            }
+            Act::ColorProfile(name) => {
+                // Windows applies the default at once; the page stays open and the tick follows.
+                let ok = profile::choose(self.st.monitor, &name);
+                self.st.profiles = profile::snapshot(self.st.monitor);
+                if !ok {
+                    self.say(tr("That did not work"), tr("Colour profile"));
+                }
+                self.dirty |= topic::POWER;
+            }
+            Act::TouchKeyboard => {
+                self.expect();
+                self.close(false);
+                util::thread("touch keyboard", move || {
+                    let _ = ime::touch_keyboard();
+                });
+            }
+            Act::InputLayout(hkl) => {
+                let target = self.input_target();
+                if ime::switch_layout(target, hkl) {
+                    // Show the choice at once; the real layout and IME mode are read again a moment later.
+                    self.st.input.active = hkl;
+                    self.after(Tick::Input, 180);
+                    self.dirty |= topic::NET | topic::POWER;
+                }
+            }
+            Act::ImeMode(native) => {
+                let target = self.input_target();
+                if ime::set_ime_mode(target, native) {
+                    self.st.input.native = native;
+                    self.after(Tick::Input, 180);
+                    self.dirty |= topic::NET | topic::POWER;
+                }
             }
             Act::Url(u) => {
                 self.expect();
@@ -597,6 +660,20 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
+            if let Some(program) = t.synthetic.clone() {
+                // A recovered icon has no tray window of its own: a click focuses its program (or starts it again,
+                // which makes programs like ZeroTier's tray UI register afresh), and a right click offers to pin it.
+                if c == tray::Click::Right {
+                    self.open_menu(What::Menu(Menu::Tray(None, t.pin_key.clone())), at.monitor, at.x, at.y);
+                } else if let Some(w) = self.lister.list().into_iter().find(|w| w.exe.eq_ignore_ascii_case(&program)) {
+                    wins::activate(w.hwnd);
+                } else {
+                    util::thread("background app", move || {
+                        let _ = util::run(&program, "", false);
+                    });
+                }
+                return;
+            }
             let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
             let (x, y) = point(at.x, at.y);
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));

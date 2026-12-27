@@ -200,7 +200,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale, keyboard: None },
             m: m.clone(),
             scale,
             show,
@@ -252,6 +252,10 @@ impl Overlay {
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
+    }
+    /// Where the Windows touch keyboard is on this screen, from its desktop bounds in physical pixels.
+    pub fn set_keyboard(&mut self, bounds: Option<(i32, i32, i32, i32)>) {
+        self.ctx.keyboard = layout::keyboard_in(self.m.x, self.m.y, self.m.w, self.m.h, self.scale, bounds);
     }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
@@ -374,7 +378,8 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
-                    if *i == Island::Apps {
+                    if *i == Island::Start {
+                        // The mark lies on its side while Start is open.
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
                     self.bar.push((*i, s));
@@ -698,6 +703,18 @@ impl Overlay {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
+    /// The part of the page at `x`, `y` on the desktop that is inside a scrollable list, for a touch pan.
+    pub fn scroll_target(&self, x: f32, y: f32) -> Option<Slot> {
+        let panels = [Slot::Menu, Slot::Sheet, Slot::Pop];
+        let bars = self.bar.iter().rev().map(|b| Slot::Bar(b.0));
+        for slot in panels.into_iter().chain(bars) {
+            let Some(s) = self.surface(slot) else { continue };
+            if s.rect.contains(x, y) && s.scrollable_at(x - s.rect.x, y - s.rect.y) {
+                return Some(slot);
+            }
+        }
+        None
+    }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
@@ -705,17 +722,14 @@ impl Overlay {
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
-            }
+            // The lens works along the whole page, so icons in every island grow under the pointer alike.
+            Some(x) => self.lens.follow(x * self.scale),
             None => Ok(()),
         }
         .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
     }
     pub fn lens_to(&self, x: f32) {
-        let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale);
+        let _ = self.lens.follow(x * self.scale);
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1008,7 +1022,14 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Search), (!floating).then_some(Island::Search));
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            // The background apps panel is independent of floating panels and never centred with them.
+            assert_eq!(panel_owner(&What::Background), None);
+            assert_eq!(grows_from(&st, &What::Background), None);
         }
+        st.cfg.bar.floating_panels = true;
+        st.cfg.bar.floating_center = true;
+        assert_eq!(panel_owner(&What::Background), None);
+        assert_eq!(grows_from(&st, &What::Background), None);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

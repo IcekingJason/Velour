@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Detail, Island, Number};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -39,6 +39,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let kb: Option<f32> = val("kb").and_then(|s| s.parse().ok());
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         // Views made with a setting tried out: `accent=monet`, `date=yyyy-MM-dd`.
         if val("accent") == Some("monet") {
@@ -52,6 +53,16 @@ pub fn run(args: &[String]) -> Result<()> {
         if has("floating") {
             st.cfg.bar.floating_panels = true;
             st.cfg.bar.floating_center = true;
+        }
+        if val("ai") == Some("trio") {
+            st.cfg.ai.number = Number::Trio;
+        }
+        if let Some(d) = val("aidetail") {
+            st.cfg.ai.detail = match d {
+                "numbers" => Detail::Numbers,
+                "names" => Detail::Names,
+                _ => Detail::Rings,
+            };
         }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -81,7 +92,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, kb)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -116,6 +127,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-folders" => {
+            // All apps with letter headings, folder cards and nested folders open, as Windows' Start menu arranges them.
+            for a in &mut st.apps {
+                match a.name.as_str() {
+                    "Notepad" | "Calculator" | "Paint" => a.folder = vec!["Accessories".into()],
+                    "Settings" | "Explorer" => a.folder = vec!["System Tools".into()],
+                    "Terminal" | "Notes" => a.folder = vec!["Developer".into(), "Tools".into()],
+                    _ => {}
+                }
+            }
+            st.start_open.extend(["Accessories".to_string(), "Developer".to_string()]);
+            What::Start
+        }
         "tiles" => {
             use smooth_core::config::{StartPin, Tile, TileKind};
             st.cfg.bar.start_pins = Some(vec![
@@ -368,7 +392,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "quick-input" => What::Quick(Quick::Input),
+        "quick-color" => What::Quick(Quick::Color),
+        "tray-quick" | "tray-pins" | "tray-bar" | "background" | "background-empty" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -397,6 +423,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     return Some(vec![]);
                 }
                 "tray-quick" => What::Quick(Quick::Main),
+                "background" => What::Background,
+                "background-empty" => {
+                    st.tray.clear();
+                    What::Background
+                }
                 _ => What::Quick(Quick::Tray),
             }
         }
@@ -524,7 +555,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, keyboard: None };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -602,7 +633,7 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
+    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, source: Default::default() }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -660,9 +691,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, kb: Option<f32>) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, keyboard: None };
+    if let Some(top) = kb {
+        ctx.keyboard = Some(rect(0.0, top, ctx.w, ctx.h - top));
+    }
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(x) => {
@@ -700,7 +734,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Search, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Background, Island::Pill, Island::Search, Island::Start, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -864,6 +898,32 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
+    // Quick settings made up states: hotspot and HDR offered and off, two input layouts with a Chinese IME active.
+    st.hotspot = os::hotspot::Status::Off;
+    st.hdr = os::display::Hdr::Off;
+    st.input = os::ime::Input {
+        layouts: vec![
+            os::ime::Layout { hkl: 0x0409_0409, name: "English (United States)".into() },
+            os::ime::Layout { hkl: 0x0804_0804, name: "中文(简体) - 美式键盘".into() },
+        ],
+        active: 0x0804_0804,
+        has_ime: true,
+        native: true,
+    };
+    // Colour profile page made up state: an HDR display with the current HDR profile and a mix of installed ones.
+    st.profiles = os::profile::Profiles {
+        display: "LQ144P1JX01".into(),
+        advanced: true,
+        current: "SurfaceHDR.icm".into(),
+        other: "SurfacesRGB.icm".into(),
+        profiles: vec![
+            "SurfaceHDR.icm".into(),
+            "sRGB Color Space Profile.icm".into(),
+            "SurfacesRGB.icm".into(),
+            "SurfaceVivid.icm".into(),
+            "HDR 校准配置文件 2025-8-3 125344.icc".into(),
+        ],
+    };
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];

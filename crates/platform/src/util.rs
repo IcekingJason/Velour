@@ -386,6 +386,87 @@ pub fn give_back() {
     }
 }
 
+/// Windows' own character-group label for `c` in `language` (`"zh-CN"`, `"en-US"`…): `"A"`, `"#"`, `"拼音W"` for 微
+/// in Chinese, `"あ"` in Japanese. This is the collation Windows' Start menu groups apps by, so non-Latin names land
+/// under the letter they are read by (pinyin for Chinese) instead of all under `#`. `None` when Windows cannot say.
+pub fn character_group(c: char, language: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use windows::core::HSTRING;
+    use windows::Globalization::Collation::CharacterGroupings;
+    static CACHE: OnceLock<Mutex<HashMap<(String, char), Option<String>>>> = OnceLock::new();
+    let key = (language.to_string(), c);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) {
+        return found;
+    }
+    let text = HSTRING::from(c.to_string());
+    let ask = || -> windows::core::Result<HSTRING> {
+        let groups = if language.is_empty() {
+            CharacterGroupings::new()?
+        } else {
+            CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())?
+        };
+        groups.Lookup(&text)
+    };
+    // WinRT must be started on this thread; a worker or a test thread may not have done so yet.
+    let label = ask().or_else(|_| {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+        }
+        ask()
+    });
+    let label = label.ok().map(|s| s.to_string()).filter(|s| !s.is_empty());
+    if let Ok(mut g) = cache.lock() {
+        g.insert(key, label.clone());
+    }
+    label
+}
+
+/// Where Windows' own collation puts a character-group label in `language`, by the order the groupings come in: `#`
+/// first, then A–Z, then labels of other scripts (for Traditional Chinese, by stroke count: `4筆` before `10筆`).
+/// Used to sort Start's sections the way Windows' Start menu does. `None` when Windows does not list that label.
+pub fn character_group_index(language: &str, label: &str) -> Option<usize> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use windows::core::HSTRING;
+    use windows::Globalization::Collation::CharacterGroupings;
+    static CACHE: OnceLock<Mutex<HashMap<(String, String), Option<usize>>>> = OnceLock::new();
+    let key = (language.to_string(), label.to_string());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) {
+        return found;
+    }
+    let ask = || -> windows::core::Result<Option<usize>> {
+        let groups = if language.is_empty() {
+            CharacterGroupings::new()?
+        } else {
+            CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())?
+        };
+        let mut i = 0usize;
+        let it = groups.First()?;
+        while it.HasCurrent()? {
+            if it.Current()?.Label()?.to_string() == label {
+                return Ok(Some(i));
+            }
+            it.MoveNext()?;
+            i += 1;
+        }
+        Ok(None)
+    };
+    let found = ask().or_else(|_| {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+        }
+        ask()
+    });
+    let found = found.ok().flatten();
+    if let Ok(mut g) = cache.lock() {
+        g.insert(key, found);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -396,5 +477,24 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn character_groups_follow_windows_collation() {
+        let label = |c: char, l: &str| super::character_group(c, l).unwrap_or_default();
+        assert_eq!(label('a', "en-US").to_uppercase(), "A");
+        assert_eq!(label('7', "en-US"), "#");
+        // Chinese names group by pinyin initial under Chinese collation, the way Windows' Start menu files them.
+        for (c, want) in [('微', 'W'), ('阿', 'A'), ('百', 'B'), ('腾', 'T'), ('网', 'W'), ('钉', 'D')] {
+            let s = label(c, "zh-CN");
+            let got = s.chars().rev().find(|x| x.is_ascii_alphabetic()).map(|x| x.to_ascii_uppercase());
+            assert_eq!(got, Some(want), "{c}: {s:?}");
+        }
+        // Labels of other scripts are ordered as Windows lists them (Traditional Chinese groups by stroke count).
+        let at = |l, s| super::character_group_index(l, s).unwrap_or(usize::MAX);
+        assert!(at("en-US", "A") < at("en-US", "B"));
+        assert!(at("en-US", "#") < at("en-US", "A"));
+        let (a, b) = (at("zh-TW", "2筆"), at("zh-TW", "10筆"));
+        assert!(a < usize::MAX && b < usize::MAX, "stroke-count labels are listed by Windows");
+        assert!(a < b, "2筆 comes before 10筆, not after it as plain text order would put it");
     }
 }

@@ -9,7 +9,7 @@ use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
@@ -64,6 +64,12 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    /// An icon that came back empty is due for another try.
+    Icons,
+    /// Read the input layouts and IME mode again after switching one.
+    Input,
+    /// The Windows touch keyboard came, went or moved.
+    Keyboard,
     /// What people type after `:` in Start.
     Suggest,
     /// What the page an address names says about itself.
@@ -89,6 +95,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// A finger or pen has rested long enough in one place to mean a right click.
+    LongPress,
+    /// A touch scroll keeps coasting after the finger lifts.
+    Fling,
 }
 
 struct TrayMenu {
@@ -171,12 +181,14 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
-    lister: wins::Lister,
+    pub(crate) lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When OpenCode last wrote something.
+    opencode_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -188,6 +200,10 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    /// The active touch or pen contact, all contacts currently down, and a list still coasting after a flick.
+    pub touch: Option<crate::input::Touch>,
+    pub contacts: Vec<u32>,
+    pub fling: Option<crate::input::Fling>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -216,6 +232,8 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// Where the Windows touch keyboard was on the desktop, in physical pixels, when last looked at.
+    keyboard: Option<(i32, i32, i32, i32)>,
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -302,6 +320,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            opencode_at: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -309,6 +328,9 @@ impl App {
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
+            touch: None,
+            contacts: Vec::new(),
+            fling: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -326,6 +348,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            keyboard: None,
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
@@ -455,6 +478,23 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
+    /// Read where the Windows touch keyboard is and tell each screen, so panels can keep clear of it.
+    fn sync_keyboard(&mut self) {
+        let now = smooth_platform::ime::keyboard_bounds();
+        if now == self.keyboard {
+            return;
+        }
+        self.keyboard = now;
+        for s in &mut self.screens {
+            s.set_keyboard(now);
+        }
+        if self.shown.panel.is_some() || self.shown.menu.is_some() {
+            self.dirty |= topic::VIEW;
+            // Keep the field being typed into, or the chosen row, in view when the panel gets shorter or taller.
+            self.reveal = true;
+        }
+    }
+
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         for s in &mut self.screens {
@@ -487,7 +527,8 @@ impl App {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
                 let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
-                self.to.loader.load(k, window);
+                // What the last repaint asked for is on screen now; earlier requests may belong to a page scrolled past.
+                self.to.loader.load_first(k, window);
             }
         }
         self.check_focus();
@@ -497,6 +538,20 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
+        // While something floats, watch the Windows touch keyboard so the panel can make way for it; no timer runs
+        // when the bar is alone.
+        let floating = self.shown.panel.is_some() || self.shown.menu.is_some();
+        if floating {
+            if !self.waiting(Tick::Keyboard) {
+                self.sync_keyboard();
+                self.after(Tick::Keyboard, 100);
+            }
+        } else {
+            self.cancel(Tick::Keyboard);
+            if self.keyboard.is_some() {
+                self.sync_keyboard();
+            }
+        }
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -654,6 +709,21 @@ impl App {
                     jobs::files(&self.link, q, only, indexer);
                 }
             }
+            Tick::Icons => {
+                // The next repaint asks State::icon again for whatever may be retried now.
+                self.dirty |= topic::ICONS;
+            }
+            Tick::Input => {
+                let target = self.input_target();
+                self.st.input = os::ime::snapshot(target);
+                self.dirty |= topic::NET | topic::POWER;
+            }
+            Tick::Keyboard => {
+                self.sync_keyboard();
+                if self.shown.panel.is_some() || self.shown.menu.is_some() {
+                    self.after(Tick::Keyboard, 100);
+                }
+            }
             Tick::Suggest => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.suggest && self.panel() == Some(&What::Search) {
@@ -715,14 +785,16 @@ impl App {
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
-                if now != self.agents_at {
+                let opencode = smooth_platform::opencode::agent_stamp();
+                if now != self.agents_at || opencode != self.opencode_at {
                     self.agents_at = now;
+                    self.opencode_at = opencode;
                     jobs::agents(&self.link);
                 }
                 self.after(Tick::Agents, 2000);
             }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
+                (self.agents_at, self.opencode_at, self.st.agents) = (None, None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
@@ -751,6 +823,8 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::LongPress => self.long_press(),
+            Tick::Fling => self.fling_tick(),
         }
     }
 
@@ -1061,7 +1135,20 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                match p {
+                    Some(p) => {
+                        st.icon_retry.borrow_mut().remove(&k);
+                        st.icons.borrow_mut().insert(k, Some(Bitmap::new(p.w, p.h, p.bgra)));
+                    }
+                    None => {
+                        // Not kept as "no icon": State::icon asks again after a pause, until three tries have failed.
+                        st.icons.borrow_mut().remove(&k);
+                        let tried = st.icon_retry.borrow().get(&k).map_or(0, |(_, n)| *n);
+                        if tried > 0 && tried < 3 {
+                            self.after(Tick::Icons, 2000 * tried as u64);
+                        }
+                    }
+                }
                 self.dirty |= topic::ICONS;
             }
             Msg::Apps(v) => {
@@ -1077,6 +1164,7 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                st.start_sections.replace(None);
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -1088,6 +1176,7 @@ impl App {
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
+                st.start_sections.replace(None);
                 st.icons.borrow_mut().remove(&id);
                 let is_app = |p: &smooth_core::config::StartPin| {
                     let t = p.tile();
@@ -1184,6 +1273,12 @@ impl App {
                         Err(why) => ShellState::Failed(why),
                     };
                     self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Hotspot(status) => {
+                if st.hotspot != status {
+                    st.hotspot = status;
+                    self.dirty |= topic::NET | topic::POWER;
                 }
             }
             Msg::Plugin(token, result) => {
@@ -1350,7 +1445,9 @@ impl App {
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
         for m in self.monitors() {
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
+            let mut s = Overlay::new(&self.gfx, &self.st, &m)?;
+            s.set_keyboard(self.keyboard);
+            self.screens.push(s);
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
@@ -1394,6 +1491,11 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.touch = None;
+        self.contacts.clear();
+        self.fling = None;
+        self.cancel(Tick::LongPress);
+        self.cancel(Tick::Fling);
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1762,6 +1864,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.fling = None;
+        self.cancel(Tick::Fling);
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1773,8 +1877,9 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floating_panels => Island::Start,
             What::Windows(_) => Island::Apps,
+            What::Background => Island::Background,
             // Search floats above its own box on the bar, or grows out of it.
             What::Search => Island::Search,
             _ => Island::Pill,
@@ -1798,6 +1903,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.sync_keyboard();
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -1827,10 +1933,39 @@ impl App {
                 }
             }
         }
+        // Quick settings read the hotspot, HDR, the input layouts and the colour profiles fresh after the window
+        // they came from is known.
+        if matches!(what, What::Quick(Quick::Main | Quick::Input | Quick::Color)) {
+            self.refresh_quick();
+        }
+    }
+    /// The window the user was in before Smooth took the keyboard; the target for input-layout and IME changes.
+    pub fn input_target(&self) -> isize {
+        if self.before != 0 && wins::exists(self.before) {
+            self.before
+        } else {
+            let f = wins::foreground();
+            if self.screens.iter().any(|s| s.input == f) {
+                0
+            } else {
+                f
+            }
+        }
+    }
+    /// Reads what Quick settings shows live: the input layouts and IME mode of the window underneath, HDR, the
+    /// display's colour profiles, and the mobile hotspot (on a worker thread, as Windows' hotspot API may take a
+    /// moment).
+    fn refresh_quick(&mut self) {
+        let target = self.input_target();
+        self.st.input = os::ime::snapshot(target);
+        self.st.hdr = os::display::hdr();
+        self.st.profiles = os::profile::snapshot(self.st.monitor);
+        jobs::hotspot(&self.link);
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.panel = Some(Panel { what, monitor, from });
+        self.sync_keyboard();
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
@@ -1908,6 +2043,8 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.fling = None;
+        self.cancel(Tick::Fling);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -1958,6 +2095,7 @@ impl App {
         self.cancel(Tick::Tip);
         self.focus = None;
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.sync_keyboard();
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
@@ -2009,8 +2147,8 @@ impl App {
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
-        if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
+        // Notifications about agents come from `agents`, which knows the thread or session.
+        if self.st.cfg.alerts.agents != Agents::Off && [Source::T3, Source::OpenCode].into_iter().any(|s| self.st.agent_app(s).is_some_and(|a| a.id == self.st.sender(&n))) {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -2158,7 +2296,7 @@ impl App {
         let mut news = smooth_core::agents::news(&was, now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
+        let app = self.st.agent_app(a.source).map_or(String::new(), |a| a.id.clone());
         let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
         if looking || self.quiet() {
             return;
@@ -2166,7 +2304,11 @@ impl App {
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
+            let name = match a.source {
+                Source::T3 => "T3 Code",
+                Source::OpenCode => "OpenCode",
+            };
+            (t.note.app, t.note.aumid, t.to) = (name.into(), app, To::Agent(a.source, a.id.clone()));
         }
     }
     // New versions.

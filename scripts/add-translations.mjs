@@ -208,6 +208,30 @@ const NEW_TEXTS = [
   },
   { en: 'That keyword is already taken', zhCn: '这个关键词已经用过了', zhTw: '這個關鍵字已經用過了' },
   { en: 'Address must start with http:// or https://', zhCn: '网址要以 http:// 或 https:// 开头', zhTw: '網址要以 http:// 或 https:// 開頭' },
+  // AI limits: rolling, week and month as three concentric rings on the bar.
+  { en: 'Rolling', zhCn: '滚动', zhTw: '滾動' },
+  { en: 'Three rings', zhCn: '三环', zhTw: '三環' },
+  { en: 'Most used', zhCn: '用最多', zhTw: '用最多' },
+  { en: 'Three rings: rolling, week and month', zhCn: '三环：滚动、周、月', zhTw: '三環：滾動、週、月' },
+  // Quick settings: four new controls, and the IME and input layout group.
+  { en: 'Mobile hotspot', zhCn: '移动热点', zhTw: '行動熱點' },
+  { en: 'HDR', zhCn: 'HDR', zhTw: 'HDR' },
+  { en: 'Colour profile', zhCn: '颜色配置文件', zhTw: '色彩設定檔' },
+  { en: 'Touch keyboard', zhCn: '触摸键盘', zhTw: '觸控鍵盤' },
+  { en: 'IME and input layout', zhCn: '输入法和输入布局', zhTw: '輸入法與輸入配置' },
+  { en: 'IME mode', zhCn: '输入法模式', zhTw: '輸入法模式' },
+  { en: 'Native input', zhCn: '本地语言输入', zhTw: '本地語言輸入' },
+  { en: 'Direct input', zhCn: '直接输入', zhTw: '直接輸入' },
+  { en: 'Language settings', zhCn: '语言设置', zhTw: '語言設定' },
+  { en: 'No input layouts', zhCn: '没有输入布局', zhTw: '沒有輸入配置' },
+  { en: 'More layouts…', zhCn: '更多布局…', zhTw: '更多配置…' },
+  // Quick settings: the colour profile page.
+  { en: 'This display', zhCn: '此显示器', zhTw: '此顯示器' },
+  { en: 'Installed profiles', zhCn: '已安装的配置文件', zhTw: '已安裝的設定檔' },
+  { en: 'Color Management', zhCn: '颜色管理', zhTw: '色彩管理' },
+  { en: 'No colour profiles', zhCn: '没有颜色配置文件', zhTw: '沒有色彩設定檔' },
+  { en: "HDR is on: choosing sets this display's HDR profile", zhCn: 'HDR 已开启：选择将设置此显示器的 HDR 配置文件', zhTw: 'HDR 已開啟：選擇將設定此顯示器的 HDR 設定檔' },
+  { en: "HDR is off: choosing sets this display's SDR profile", zhCn: 'HDR 已关闭：选择将设置此显示器的 SDR 配置文件', zhTw: 'HDR 已關閉：選擇將設定此顯示器的 SDR 設定檔' },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

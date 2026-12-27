@@ -33,6 +33,38 @@ those who use Smooth: what they will notice, in plain words.
 - *Settings → Bar* has **Keep floating panels centred** (`[bar] floating_center`) when *Floating panels* is on:
   Start, Home, search, quick settings and the other floating panels open over the middle of the bar instead of over
   the island that opened them, while the bar's icons stay where they are.
+- **Start is its own island now** (`Island::Start`): drag it anywhere along the bar, apart from the apps; existing
+  configs get it placed right before the apps. The **Search button** is a pure icon in the same round, two-tone style
+  as Start (lens in the accent, handle in its companion tone), with no "Search" label, and both grow under the pointer
+  wherever they stand on the bar.
+- **Icons became reliable and cached on disk**: failed icon loads are retried (up to three tries with short pauses)
+  instead of staying a letter forever; Start menu icons whose shell lookup fails fall back to the program behind the
+  shortcut; background tray icons whose handle gives no usable picture fall back to the owning program's icon. Found
+  icons are kept under `%LOCALAPPDATA%\Smooth\icon-cache` (14 days fresh, swept after 21) so the next start does not ask
+  the shell for hundreds of app icons again. The cache costs disk, not memory: only icons on screen are held in RAM.
+- **All apps in Start by letter, with folders**: the tile grid stays, but below Pinned and Recent the catalogue is
+  sorted under `#` and `A`–`Z` headings. The folders of the Start menu's Programs folder (Accessories, Administrative
+  Tools, Git, Windows PowerShell, vendor folders…) become folder cards with a count and a chevron; clicking one opens
+  its apps in a nested sub-grid right under its row, sub-folders included, and closes it again without losing the
+  place. Single-program folders, empty folders and wrapper folder chains are flattened like Windows does; uninstallers
+  and web links from the Programs folder are not added as apps.
+- **Quick settings gained four controls and two second-level pages**: **Mobile hotspot** (a real on/off switch
+  through Windows' tethering API when the PC can share its connection, otherwise it opens Windows' hotspot page),
+  **HDR** (a real switch for the active displays that support it, through DisplayConfig; otherwise it opens
+  Windows' display page), **Colour profile** and **Touch keyboard** (shows Windows' touch keyboard). The panel keeps
+  its compact height: below the shortcut tiles there is only one slim **IME and input layout** entry card showing
+  the layout in use and the IME mode; clicking it opens a page of its own with the installed keyboard layouts and
+  input methods as choice cards, the active one marked, an **IME mode** switch between native-language input and
+  plain letters for the window you came from, and a button to Windows' language settings. Switching a layout or the
+  IME mode changes that window and the active card follows. **Colour profile** opens its own page too: the display's
+  name, whether HDR is on, and every installed display colour profile as a choice card with the one in effect
+  ticked. Picking one makes it the display's default straight away (the HDR profile while HDR is on, the SDR profile
+  while it is off), per user and without administrator rights, using the same Windows colour-profile functions as
+  Settings' own Colour profile page; a **Color Management** button at the foot still opens `colorcpl.exe` for adding
+  profiles or calibrating.
+- **AI limits: Three rings**. *Settings → AI limits → Which limit* gains **Three rings** (`[ai] number = "trio"`):
+  every account on the bar shows its rolling (outer), week (middle) and month (inner) windows as concentric rings —
+  also with Numbers or Names too, where the values follow as `42% / 30% / 12%` (`Plan::trio` in `crates/core/src/usage.rs`).
 - Web search engines are no longer built in. Under *Settings → Start and search → Own search engines* the user adds
   a keyword and an address format (`https://github.com/search?q={query}`), then types `gh rust` or `哔哩哔哩 原神`.
   The old compiled-in shortcuts (`yt`, `gh`, `wiki`, `maps`, `so`, `crates`) were removed.
@@ -55,6 +87,56 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- **Start, Search and the background apps (tray) button are true circles**: each is one 40 × 40 px island with no
+  side padding, the same shape and size as Show desktop and the AI limits button, and each has its own switch under
+  *Settings → Bar → Islands*. They stay protected from being dropped on a crowded bar while switched on; older
+  configs get any missing one placed once (`[bar] islands_version = 2`), and a later switch-off survives reloads.
+- **Tray and Show desktop buttons are filled two-tone icons**: the background apps (notification-area) button and Show
+  desktop now draw `Drawn::Tray` and `Drawn::Desk` (`ui.rs`) after their Fluent glyphs ?a list of three filled rounded
+  marks with lines, and a filled monitor on two legs with a foot ?in the same accent and companion tones as Start and
+  Search, instead of a single coloured glyph. Both grow under the pointer, give way when pressed, and keep their
+  tooltips and screen-reader labels.
+- **Panels make way for the Windows touch keyboard**: while a panel or menu is open, Smooth reads the Windows input
+  pane (`IFrameworkInputPane::Location`, every 100 ms) and passes the keyboard's rectangle to each screen. Popovers,
+  centred panels, menus and tooltips move above the keyboard and cap their height to fit; Start, Search, Settings,
+  Clipboard and the other scrolling lists keep their content reachable, the field being typed into or the chosen row
+  scrolls into view, and a panel grown out of the bar lifts above the keyboard. When the keyboard hides, everything
+  glides back. The *Touch keyboard* quick-setting tile now uses Windows 11's own toggle (the same as its taskbar
+  button), with TabTip and `osk.exe` as fallbacks, and `touch_keyboard_open` asks the input pane instead of only the
+  classic `IPTip_Main_Window`.
+- **Touch screens and pens**: touch contacts and pen tips are handled as native Windows pointer input
+  (`WM_POINTERDOWN/UPDATE/UP/ENTER/LEAVE/WHEEL`, with the mouse left on its classic messages). Taps, double-taps,
+  drags of tiles/apps/islands/sliders/window previews and pen hover work, a finger on a scrollable list pans it and a
+  quick flick coasts with friction using the input message timestamps, pressing and holding for 480 ms opens the right
+  click menu, and a pen's barrel button or eraser acts as a right click. Tapping a text box with touch or pen brings
+  up the Windows touch keyboard if it is not already visible. A second touch cancels a plain click and a pen takes
+  over from a resting palm. No mouse cursor jump.
+- **Three rings follow what the numbers show**: with *What is left* the three concentric AI limit rings now fill with what
+  is left, just like the percentages beside them (and with *What is used* they fill with what is used), while their
+  warning colours still follow how much has been spent.
+- **OpenCode is part of Agents**: recent OpenCode sessions are read from OpenCode's own database beside T3 Code threads.
+  The pill tells when an OpenCode session is at work, waiting for your answer, waiting for permission, finished or
+  failed, and a click opens `opencode://session/<id>` in the OpenCode desktop app. *Settings* now enables both under
+  *Notifications -> Agents*.
+- **Apps in the background have their own small panel**: the notification-area icons moved out of Quick settings into a
+  small panel opened from its own icon-only button on the bar (right after the clock and status by default, draggable
+  anywhere, also on <kbd>Win</kbd>+<kbd>B</kbd>). It stays anchored to that button and is never pulled to the middle by
+  *Keep floating panels centred*. *Pin icons* opens the page for choosing which ones also sit on the bar; quick settings
+  keeps only its controls.
+- **Missing background icons are recovered**: programs that were already running before Smooth took the tray over and
+  ignore the `TaskbarCreated` message (ZeroTier One's tray UI, for example) now appear in the background apps panel from
+  the icon snapshot and tooltip Windows 11 keeps in `NotifyIconSettings`, as long as their program is still running.
+  A click focuses or starts the program, a right click offers to pin it, and the stand-in gives way as soon as the
+  program registers its own icon again.
+- **Start app icons load for the screen you are looking at**: scrolling All apps now hands the icons of the newly visible
+  strips straight to the loader instead of waiting for an unrelated repaint, icons on screen jump ahead of older queued
+  requests, and the alphabetical/folder tree is cached until the app list or language changes rather than rebuilt for
+  every strip and every arriving icon.
+- **No more pile of Chinese apps under `#` in Start.** All apps now asks Windows itself where a name belongs
+  (`CharacterGroupings` for the interface language), so under a Chinese interface Chinese names are filed under
+  their pinyin initial letter — `微信` under W, `钉钉` under D — the way Windows' Start menu does it. Other scripts
+  use Windows' own labels as headings (kana, Cyrillic, or `漢字` for Han in an English collation), and only names
+  that truly begin with a digit or symbol stay under `#` (on this PC, just `3D 查看器`).
 - The Search panel was reshaped after the Windows 11 Search rebuilt in late 2026: **one compact column with no side
   pane**. It is narrower (500 px) and shorter (six 46 px rows at most, shrinking to what is found), with a rounded
   field (accent ring, clear button, a coloured pill inside for the mode a sign picked), soft tinted tiles and kind

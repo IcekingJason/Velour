@@ -65,11 +65,18 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 (every account you use in it), the Claude app, Claude Code, Codex, OpenCode Go (asked with the key OpenCode keeps on this
 PC), or [any file or address of your own](#limits-from-anywhere).
 
-**Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
-permission, and a click opens that thread. Off until you switch it on under *Notifications*.
+**Agents.** If you let several of them work in T3 Code or OpenCode, the pill can tell you when one is done, has a question or needs your
+permission, and a click opens that thread or session. Off until you switch it on under *Notifications*.
+
+**Touch screens and pens** use native input rather than promoted mouse clicks: tap, double-tap, drag tiles, apps, islands,
+sliders and window previews, pull a list with one finger and let it coast after a flick, press and hold for a right click,
+and the pen adds hover, barrel-button and eraser right clicks. Tapping a text box opens the Windows touch keyboard when it
+is not already showing, and open panels and menus move above the keyboard and scroll to fit while it is on screen.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+mode, colour picker, night light, input layouts, colour profiles and more. **Apps in the background** (the notification-area
+icons) sit in a small panel of their own, opened from its own icon on the bar; it stays anchored there even when floating panels
+are centred.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
@@ -87,7 +94,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
-| <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
+| <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in the background apps panel. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
@@ -105,9 +112,9 @@ whether each shows all open apps or only those with a window on that screen.
 Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
-To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+To keep a notification-area icon on the bar, open the background apps panel and choose *Pin icons*.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
-Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
+Drag the group to move it. When space runs out, select the count to see the rest in the background apps panel.
 
 ## Your taskbar always comes back
 

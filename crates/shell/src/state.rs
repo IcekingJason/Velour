@@ -1,6 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island, Tile};
 use smooth_core::date::{minutes, Date};
@@ -28,6 +28,8 @@ pub enum What {
     Start,
     /// Search on its own: the box, the results and the card next to them. Grows out of the search box on the bar.
     Search,
+    /// Apps in the background (notification area icons) in a small panel of their own, anchored to its button on the bar.
+    Background,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -61,6 +63,10 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    /// All installed keyboard layouts and input methods, and the IME mode.
+    Input,
+    /// The display's colour profiles, to choose its default one.
+    Color,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +181,18 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    /// Turn the mobile hotspot on or off.
+    Hotspot(bool),
+    /// Turn HDR on or off on the displays that support it.
+    Hdr(bool),
+    /// Show the touch keyboard.
+    TouchKeyboard,
+    /// Switch the window Smooth came from to this keyboard layout / input method (HKL).
+    InputLayout(isize),
+    /// Turn the IME conversion mode on (native input) or off (plain letters).
+    ImeMode(bool),
+    /// Make this colour profile (a file name in the colour directory) the display's default.
+    ColorProfile(String),
     App(String),
     Windows(String),
     Launch(String),
@@ -213,8 +231,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
+    /// Show a thread of T3 Code or a session of OpenCode.
+    Agent(Source, String),
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -241,6 +259,8 @@ pub enum Act {
     TilePin(Tile),
     /// Write another trigger alias for a tile.
     TileAlias(usize),
+    /// Open or close a folder of the Start menu's All apps list, by its path (`Accessories`, `Developer/Tools`).
+    StartFolder(String),
     /// Open or copy a row of the module panel, or choose one of its chips.
     ModuleItem(usize),
     ModuleChip(usize),
@@ -336,8 +356,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
+    /// A thread of T3 Code or a session of OpenCode.
+    Agent(Source, String),
     Update,
 }
 
@@ -445,6 +465,8 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// Icons that came back empty: when they may be asked for again, and how many tries they have had.
+    pub icon_retry: RefCell<HashMap<String, (Instant, u8)>>,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
@@ -453,6 +475,12 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    /// Mobile hotspot state, HDR state, and the input layouts / IME mode of the window Smooth came from.
+    pub hotspot: os::hotspot::Status,
+    pub hdr: os::display::Hdr,
+    pub input: os::ime::Input,
+    /// The colour profiles of the display the quick settings panel is on.
+    pub profiles: os::profile::Profiles,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -500,6 +528,10 @@ pub struct State {
     pub shell_token: u64,
     /// The tile whose alias is being written, if any.
     pub tile_edit: Option<usize>,
+    /// The Start menu folders opened in All apps, by their path (`Accessories`, `Developer/Tools`).
+    pub start_open: HashSet<String>,
+    /// The sorted All apps tree, kept between repaints until the app list or language changes.
+    pub start_sections: RefCell<Option<(String, crate::views::start::Sections)>>,
     /// The order of the quick-launch tiles being tried out while one is dragged.
     pub tile_drag: Option<Vec<Tile>>,
     /// The tile chosen with the keyboard, if any.
@@ -556,6 +588,7 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            icon_retry: Default::default(),
             track: None,
             players: vec![],
             cover: None,
@@ -563,6 +596,10 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            hotspot: Default::default(),
+            hdr: Default::default(),
+            input: Default::default(),
+            profiles: Default::default(),
             battery: None,
             screens: vec![],
             mode: None,
@@ -601,6 +638,8 @@ impl State {
             shell: None,
             shell_token: 0,
             tile_edit: None,
+            start_open: HashSet::new(),
+            start_sections: RefCell::new(None),
             tile_drag: None,
             tile_sel: None,
             hit_action: None,
@@ -649,16 +688,35 @@ impl State {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
-    /// The picture for an app or file, or nothing yet; a missing one is asked for.
+    /// The picture for an app or file, or nothing yet; a missing one is asked for. An icon that came back empty is
+    /// asked for again a couple of times, each after a longer pause (2 s, then 4 s); after three failures the letter
+    /// stands until something asks for it afresh (apps changed, the panel reopened).
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
         let icons = self.icons.borrow();
-        match icons.get(key) {
-            Some(i) => i.clone(),
+        if let Some(i) = icons.get(key) {
+            return i.clone();
+        }
+        drop(icons);
+        // Icons of the notification area come with their messages, never through the loader.
+        if key.is_empty() || key.starts_with("tray:") {
+            return None;
+        }
+        const TRIES: u8 = 3;
+        let now = Instant::now();
+        let mut wait = self.icon_retry.borrow_mut();
+        match wait.get_mut(key) {
+            Some((at, n)) if *at > now || *n >= TRIES => return None,
+            Some((at, n)) => {
+                *n += 1;
+                *at = now + Duration::from_secs(2 * *n as u64);
+            }
             None => {
-                self.wanted.borrow_mut().insert(key.to_string());
-                None
+                wait.insert(key.to_string(), (now + Duration::from_secs(2), 1));
             }
         }
+        drop(wait);
+        self.wanted.borrow_mut().insert(key.to_string());
+        None
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
@@ -732,6 +790,22 @@ impl State {
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
     }
+    /// The OpenCode desktop app, if it is installed.
+    pub fn opencode(&self) -> Option<&os::apps::App> {
+        let desktop = |a: &&os::apps::App| {
+            let name = a.name.to_lowercase();
+            let target = a.target.to_lowercase();
+            (name.starts_with("opencode") && !name.contains("macos")) || (target.contains("opencode") && !target.contains("wsmlaunch"))
+        };
+        self.apps.iter().find(desktop)
+    }
+    /// The app an agent comes from.
+    pub fn agent_app(&self, source: Source) -> Option<&os::apps::App> {
+        match source {
+            Source::T3 => self.t3(),
+            Source::OpenCode => self.opencode(),
+        }
+    }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
         let all = || self.agents.iter().flatten();
@@ -744,7 +818,8 @@ impl State {
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        let waits_from = |source: Source| self.agent_app(source).is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.source == source && a.phase.waits());
+        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && (waits_from(Source::T3) || waits_from(Source::OpenCode))
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {

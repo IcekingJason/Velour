@@ -41,7 +41,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let rows = p.map_or(1, |p| p.items.len().clamp(1, MAX_ROWS)) as f32;
     let chips = if p.is_some_and(|p| !p.chips.is_empty()) { 42.0 } else { 0.0 };
     let h = PAD + 36.0 + 8.0 + 46.0 + 10.0 + chips + rows * ROW + 8.0 + FOOT + PAD;
-    (W.min(ctx.w - 24.0), h.min(ctx.h - 24.0))
+    (W.min(ctx.w - 24.0), ctx.fit(h, 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {

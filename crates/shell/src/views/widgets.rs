@@ -17,7 +17,7 @@ const TRANSPORT: f32 = 44.0;
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
-    let max = ctx.h - 90.0;
+    let max = if ctx.keyboard.is_some() { ctx.fit(1e6, 24.0) } else { ctx.h - 90.0 };
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
@@ -599,7 +599,7 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1, keyboard: None };
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;

@@ -141,6 +141,13 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// The magnifier of the Search button, in the same round, two-tone manner as the mark: lens in the accent, the
+    /// handle in its darker companion tone.
+    Search,
+    /// The notification-area button: a filled list of three marks after the Fluent list glyph, in the same two tones.
+    Tray,
+    /// Show desktop: a filled monitor after the Fluent screen glyph, in the same two tones.
+    Desk,
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,7 +155,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark, Drawn::Mark) | (Drawn::Search, Drawn::Search) | (Drawn::Tray, Drawn::Tray) | (Drawn::Desk, Drawn::Desk) => true,
             _ => false,
         }
     }
@@ -188,6 +195,18 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+    /// The Windows touch keyboard, on this screen and in units of the interface, when it is showing.
+    pub keyboard: Option<Rect>,
+}
+impl Ctx {
+    /// The height of the part of the screen panels may use: the whole screen, or what is above the touch keyboard.
+    pub fn room(&self) -> f32 {
+        self.keyboard.map_or(self.h, |k| k.y.clamp(0.0, self.h))
+    }
+    /// A wanted panel height capped to what fits on the usable part of the screen, leaving `inset` for margins.
+    pub fn fit(&self, want: f32, inset: f32) -> f32 {
+        want.min((self.room() - inset).max(1.0))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -412,6 +431,53 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
+        }
+        // A rounded magnifier in the two tones of the mark: the lens ring in the accent, the handle in its companion.
+        Drawn::Search => {
+            let s = r.h.min(r.w);
+            let (x, y) = (r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0);
+            let (cx, cy) = (x + s * 0.43, y + s * 0.43);
+            let outer = s * 0.285;
+            let thick = s * 0.125;
+            p.ring(cx, cy, outer, thick, 1.0, c.accent, c.accent);
+            let second = c.accent.mix(c.text, 0.5);
+            // The handle runs to the lower right and is drawn as close round drops, so both ends are rounded.
+            let from = (cx + outer * 0.78, cy + outer * 0.78);
+            let to = (x + s * 0.86, y + s * 0.86);
+            let steps = 14;
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                p.circle(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, thick * 0.5, second);
+            }
+        }
+        // Three filled rounded marks with a line after each, as in the Fluent list glyph: the marks wear the accent,
+        // the lines its companion tone.
+        Drawn::Tray => {
+            let s = r.h.min(r.w);
+            let (x, y) = (r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0);
+            let second = c.accent.mix(c.text, 0.55);
+            let (dot, thick) = (s * 0.205, s * 0.155);
+            for k in 0..3 {
+                let cy = y + s * (0.21 + k as f32 * 0.29);
+                p.fill(rect(x + s * 0.12, cy - dot / 2.0, dot, dot), dot * 0.26, c.accent);
+                let left = x + s * 0.43;
+                p.fill(rect(left, cy - thick / 2.0, x + s * 0.88 - left, thick), thick / 2.0, second);
+            }
+        }
+        // A filled monitor after the Fluent screen glyph: frame, legs and foot in the accent, the screen in its
+        // companion tone.
+        Drawn::Desk => {
+            let s = r.h.min(r.w);
+            let (x, y) = (r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0);
+            let second = c.accent.mix(c.text, 0.55);
+            let body = rect(x + s * 0.08, y + s * 0.09, s * 0.84, s * 0.62);
+            p.fill(body, s * 0.13, c.accent);
+            p.fill(body.inset(s * 0.10, s * 0.105), s * 0.065, second);
+            let leg = s * 0.085;
+            for cx in [x + s * 0.39, x + s * 0.61] {
+                p.fill(rect(cx - leg / 2.0, y + s * 0.70, leg, s * 0.16), leg * 0.2, c.accent);
+            }
+            p.fill(rect(x + s * 0.25, y + s * 0.82, s * 0.50, s * 0.095), s * 0.0475, c.accent);
         }
     }
 }

@@ -32,7 +32,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        let Some(out) = items.iter().filter(|i| !i.kind.kept()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -65,25 +65,45 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
-        let h = match grown {
+        let mut h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
-        // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
+        // Panels grow away from the edge; with the touch keyboard up a grown panel stays above it.
+        let mut y = if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 };
+        if grown.is_some_and(|(i, _)| i == p.kind) {
+            if let Some(limit) = ctx.keyboard.map(|k| k.y - KEY_GAP) {
+                if bottom {
+                    y = y.min(limit - h).max(MARGIN);
+                } else {
+                    h = h.min((limit - y).max(1.0));
+                }
+            }
+        }
+        (p.kind, rect(p.x, y, p.w, h))
     };
     placed.into_iter().map(place).collect()
 }
+
+/// What is a panel's place, in units of the interface, with the Windows touch keyboard taken into account.
+pub const KEY_GAP: f32 = 12.0;
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
     let inset = MARGIN + bar::pill_height(st) + gap;
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let limit = ctx.keyboard.map_or(ctx.h, |k| k.y - KEY_GAP);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
+    let (top, floor) = if bottom {
+        (MARGIN, (ctx.h - inset).min(limit))
+    } else {
+        (inset, (ctx.h - MARGIN).min(limit))
+    };
+    let h = size.1.min((floor - top).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if bottom { floor - h } else { inset };
     rect(x, y, w, h)
 }
 
@@ -95,9 +115,18 @@ pub fn centered_popover(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
-    rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+    let bottom_edge = st.cfg.bar.edge == Edge::Bottom;
+    let limit = ctx.keyboard.map_or(ctx.h, |k| k.y - KEY_GAP);
+    if bottom_edge {
+        let base = (ctx.h - MARGIN - bar::PILL_H).min(from.y);
+        let floor = limit.min(base + 3.0) - gap;
+        let h = s.1.min((floor - MARGIN).max(1.0));
+        rect(x, (floor - h).max(MARGIN), s.0, h)
+    } else {
+        let top = from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap;
+        let h = s.1.min((limit - top).max(1.0));
+        rect(x, top.clamp(MARGIN, (ctx.h - h - MARGIN).max(MARGIN)), s.0, h)
+    }
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
@@ -105,11 +134,32 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
         return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
     }
-    let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
-    rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+    let limit = ctx.keyboard.map_or(ctx.h, |k| k.y - KEY_GAP);
+    let h = s.1.min((limit - MARGIN).max(1.0));
+    let top = if y + h > limit - MARGIN { y - h } else { y };
+    rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (limit - h - MARGIN).max(MARGIN)), s.0, h)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
-    rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
+    match ctx.keyboard {
+        Some(k) => {
+            let bottom = (k.y - KEY_GAP).max(MARGIN);
+            let room = (bottom - MARGIN).max(1.0);
+            let h = s.1.min(room);
+            let top = (MARGIN + (room - h) / 2.0).round();
+            rect(((ctx.w - s.0) / 2.0).round(), top, s.0, h)
+        }
+        None => rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1),
+    }
+}
+
+/// Where the Windows touch keyboard is on one screen, in units of the interface, from its physical desktop bounds.
+pub fn keyboard_in(mx: i32, my: i32, mw: i32, mh: i32, scale: f32, bounds: Option<(i32, i32, i32, i32)>) -> Option<Rect> {
+    let (l, t, r, b) = bounds?;
+    let (l, t, r, b) = (l.max(mx), t.max(my), r.min(mx + mw), b.min(my + mh));
+    if l >= r || t >= b {
+        return None;
+    }
+    Some(rect((l - mx) as f32 / scale, (t - my) as f32 / scale, (r - l) as f32 / scale, (b - t) as f32 / scale))
 }
 
 #[cfg(test)]
@@ -118,7 +168,7 @@ mod tests {
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { apps: 0, monitor: 0, w, h, keyboard: None }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -266,6 +316,61 @@ mod tests {
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
     }
+    #[test]
+    fn panels_make_way_for_the_touch_keyboard() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0)] {
+            let (base, mut st) = screen(w, h);
+            let top = (h * 0.5).round();
+            let kb = rect(0.0, top, w, h - top);
+            let mut ctx = base;
+            ctx.keyboard = Some(kb);
+            for edge in [Edge::Bottom, Edge::Top] {
+                st.cfg.bar.edge = edge;
+                let from = rect(w / 2.0, if edge == Edge::Bottom { h - 50.0 } else { 10.0 }, 40.0, 40.0);
+                let cap = w - 2.0 * MARGIN;
+                for size in [(640.0_f32.min(cap), 740.0), (800.0_f32.min(cap), 478.0), (500.0_f32.min(cap), 900.0)] {
+                    for r in [popover(&st, ctx, from, size), centered_popover(&st, ctx, size), above(&st, ctx, from, size, 10.0)] {
+                        assert!(r.x >= MARGIN && r.right() <= w - MARGIN, "{r:?} on {w}x{h}");
+                        assert!(r.y >= MARGIN && r.bottom() <= top - KEY_GAP + 0.01, "{r:?} on {w}x{h} {edge:?}");
+                    }
+                    let m = at(&st, ctx, w / 2.0, h * 0.65, (size.0.min(w - 2.0 * MARGIN), size.1));
+                    assert!(m.x >= MARGIN && m.right() <= w - MARGIN, "{m:?} on {w}x{h}");
+                    assert!(m.y >= MARGIN && m.bottom() <= top - KEY_GAP + 0.01, "{m:?} on {w}x{h}");
+                }
+                let r = middle(ctx, (500.0, 600.0));
+                assert!(r.x >= MARGIN && r.right() <= w - MARGIN);
+                assert!(r.y >= MARGIN && r.bottom() <= top - KEY_GAP + 0.01, "{r:?} on {w}x{h}");
+                assert!((r.cx() - w / 2.0).abs() <= 1.0);
+            }
+            // A panel grown out of the bar on the bottom edge moves up out of the keyboard's way, while the bar
+            // itself stays where it is.
+            st.cfg.bar.edge = Edge::Bottom;
+            let panel = (640.0, (top - 24.0).min(700.0));
+            let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, panel)));
+            let (_, r) = v.iter().find(|x| x.0 == Island::Pill).unwrap();
+            assert!(r.y >= MARGIN && r.bottom() <= top - KEY_GAP + 0.01, "{r:?} on {w}x{h}");
+            if let Some((_, status)) = v.iter().find(|x| x.0 == Island::Status) {
+                assert!(status.bottom() > top, "the bar itself stays at the edge");
+            }
+        }
+    }
+
+    #[test]
+    fn the_keyboard_is_measured_on_each_screen() {
+        // On a second screen without the keyboard there is nothing to avoid.
+        assert_eq!(keyboard_in(1920, 0, 1920, 1080, 1.0, Some((600, 600, 1500, 1000))), None);
+        assert_eq!(keyboard_in(0, 0, 1920, 1080, 1.0, Some((600, 600, 1500, 1000))), Some(rect(600.0, 600.0, 900.0, 400.0)));
+        // Scaled screens: physical pixels become units of the interface.
+        let r = keyboard_in(0, 0, 2400, 1600, 1.5, Some((750, 900, 1650, 1500))).unwrap();
+        assert_eq!((r.x, r.y, r.w, r.h), (500.0, 600.0, 600.0, 400.0));
+        // Partly off a screen it is clipped; wholly off (or empty) there is none.
+        let r = keyboard_in(0, 0, 1920, 1080, 1.0, Some((-50, 980, 100, 1200))).unwrap();
+        assert_eq!((r.x, r.y, r.w, r.h), (0.0, 980.0, 100.0, 100.0));
+        assert_eq!(keyboard_in(0, 0, 1920, 1080, 1.0, Some((-50, 0, 0, 100))), None);
+        assert_eq!(keyboard_in(0, 0, 1920, 1080, 1.0, None), None);
+    }
+
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, st) = screen(1366.0, 768.0);

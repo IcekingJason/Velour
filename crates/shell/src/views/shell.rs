@@ -18,7 +18,7 @@ pub fn output(st: &State) -> String {
 }
 
 pub fn size(_st: &State, ctx: Ctx) -> (f32, f32) {
-    (W.min(ctx.w - 24.0), 340.0f32.min(ctx.h - 60.0))
+    (W.min(ctx.w - 24.0), ctx.fit(340.0, if ctx.keyboard.is_some() { 24.0 } else { 60.0 }))
 }
 
 pub fn draw(ui: &mut Ui) {

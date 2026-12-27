@@ -1,4 +1,4 @@
-//! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
+﻿//! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
 use smooth_platform::*;
 use std::time::Instant;
 fn show<T: std::fmt::Debug>(what: &'static str) -> Post<T> {
@@ -43,6 +43,110 @@ fn main() {
                 println!("games: {:?}", apps::steam().iter().map(|a| &a.name).collect::<Vec<_>>());
                 println!("pins: {:#?}", apps::taskbar_pins());
                 println!("recent: {}", apps::recent(8).len());
+            }
+            "input" => {
+                let snap = ime::snapshot(0);
+                println!("input: active 0x{:X} has_ime={} native={} layouts={}", snap.active, snap.has_ime, snap.native, snap.layouts.len());
+                for l in &snap.layouts {
+                    println!("   0x{:X} {}", l.hkl, l.name);
+                }
+                println!("hdr: {:?}", display::hdr());
+                println!("hotspot: {:?}", hotspot::status());
+            }
+            "keyboard" => {
+                println!("touch keyboard open: {} bounds: {:?}", ime::touch_keyboard_open(), ime::keyboard_bounds());
+                if std::env::args().any(|a| a == "toggle") {
+                    println!("toggled: {}", ime::touch_keyboard());
+                }
+            }
+            "groups" => {
+                for lang in ["en-US", "zh-CN", "ja-JP", "ru-RU"] {
+                    let row: Vec<String> = ['微', '腾', '阿', '百', '网', '7', 'é', 'あ', 'か', '한', 'Ж', 'A', 'z']
+                        .iter()
+                        .map(|c| {
+                            let s = util::character_group(*c, lang).unwrap_or_default();
+                            let escaped: String = s.chars().map(|x| if x.is_ascii() { x.to_string() } else { format!("\\u{{{:X}}}", x as u32) }).collect();
+                            format!("{c}={escaped}")
+                        })
+                        .collect();
+                    println!("{lang}: {}", row.join(" "));
+                }
+            }
+            "colors" => {
+                let esc = |s: &str| -> String {
+                    s.chars().map(|x| if x.is_ascii() { x.to_string() } else { format!("\\u{{{:X}}}", x as u32) }).collect()
+                };
+                let snap = profile::snapshot(0);
+                println!("profiles: display={} advanced={} current={} other={}", esc(&snap.display), snap.advanced, esc(&snap.current), esc(&snap.other));
+                for p in &snap.profiles {
+                    println!("   {}{}", if p.eq_ignore_ascii_case(&snap.current) { "* " } else { "  " }, esc(p));
+                }
+                if std::env::var("COLOR_TEST").is_ok() && !snap.current.is_empty() {
+                    // Setting the profile that is already the default must be accepted and leave everything as it was.
+                    let ok = profile::choose(0, &snap.current);
+                    let after = profile::snapshot(0);
+                    println!("choose(current)={ok} unchanged={}", after.current.eq_ignore_ascii_case(&snap.current));
+                }
+            }
+            "appgroups" => {
+                // Mirrors the Start panel's grouping to check real names against Windows' collation.
+                let group = |name: &str, tag: &str| -> String {
+                    let first = name.trim().chars().next().unwrap_or('#');
+                    let f = smooth_core::search::fold(first).to_ascii_uppercase();
+                    if f.is_ascii_uppercase() {
+                        return f.to_string();
+                    }
+                    if let Some(label) = util::character_group(first, tag) {
+                        if let Some(letter) = label.chars().rev().find(|c| c.is_ascii_alphabetic()) {
+                            return letter.to_ascii_uppercase().to_string();
+                        }
+                        let head = label.split('/').next().unwrap_or(&label).trim();
+                        if !head.is_empty() && head != "#" {
+                            return head.to_string();
+                        }
+                    }
+                    "#".into()
+                };
+                let names: Vec<String> = apps::installed().into_iter().map(|a| a.name).collect();
+                for tag in ["zh-CN", "zh-TW", "ja-JP", "en-US", "ru-RU"] {
+                    let mut buckets: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                    for n in &names {
+                        buckets.entry(group(n, tag)).or_default().push(n.clone());
+                    }
+                    println!("{tag}: {} names in {} headings", names.len(), buckets.len());
+                    for (k, v) in &buckets {
+                        let escaped: String = k.chars().map(|x| if x.is_ascii() { x.to_string() } else { format!("\\u{{{:X}}}", x as u32) }).collect();
+                        let sample: Vec<String> = v.iter().take(6).map(|n| n.chars().flat_map(|c| c.escape_unicode()).collect()).collect();
+                        println!("   {escaped} ({}): {}", v.len(), sample.join(", "));
+                    }
+                }
+            }
+            "folders" => {
+                let v = apps::installed();
+                let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                for a in &v {
+                    let key = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.join(" / ") };
+                    groups.entry(key).or_default().push(a.name.clone());
+                }
+                println!("{} apps in {} groups (shortcut-only: {})", v.len(), groups.len(), v.iter().filter(|a| a.id.contains(":\\")).count());
+                let mut seen: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                for a in &v {
+                    let g = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.join(" / ") };
+                    seen.entry(a.name.to_lowercase()).or_default().push(g);
+                }
+                for (n, where_) in &seen {
+                    if where_.len() > 1 {
+                        println!("same name: {n} in {where_:?}");
+                    }
+                }
+                for (g, mut names) in groups {
+                    names.sort_by_key(|n| n.to_lowercase());
+                    if g == "(top)" {
+                        println!("{g} ({}) : {}", names.len(), names.iter().take(12).cloned().collect::<Vec<_>>().join(", "));
+                    } else {
+                        println!("{g} ({}): {}", names.len(), names.join(", "));
+                    }
+                }
             }
             "icons" => {
                 for id in
@@ -200,6 +304,26 @@ fn main() {
                 }
             }
             "ps" => println!("{:?}", powershell::run(&std::env::args().skip(2).collect::<Vec<_>>().join(" "), powershell::TIMEOUT)),
+            "tray-missing" => {
+                let t = Instant::now();
+                let v = tray::recover_missing(&[]);
+                println!("{} recovered icon(s) in {:?}", v.len(), t.elapsed());
+                for i in v {
+                    println!("  {:?} key={} tip={:?} synthetic={:?}", i.image, i.pin_key, i.tip, i.synthetic);
+                }
+            }
+            "opencode-agents" => {
+                println!("stamp {:?}", opencode::agent_stamp());
+                match opencode::agents() {
+                    None => println!("no OpenCode session database"),
+                    Some(v) => {
+                        println!("{} session(s)", v.len());
+                        for a in v.iter().take(20) {
+                            println!("  {:?} {:?} [{}] {} · {}", a.source, a.phase, a.id, a.title, a.project);
+                        }
+                    }
+                }
+            }
             "opencode-go" => match opencode::login() {
                 None => println!("no OpenCode Go login found"),
                 Some(l) => {

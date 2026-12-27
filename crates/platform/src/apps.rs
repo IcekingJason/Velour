@@ -28,6 +28,10 @@ pub struct App {
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
+    /// Where it sits in the Start menu's Programs folders (`["Accessories"]`, `["Steam"]`); empty at the top.
+    /// Apps that Windows files nowhere (Store apps, for the most part) are at the top too. A folder with only one
+    /// program is not a folder: the program stands at the folder's place instead, as in Windows' own Start menu.
+    pub folder: Vec<String>,
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -102,6 +106,194 @@ pub fn installed() -> Vec<App> {
             _ if own => Remove::List,
             _ => Remove::No,
         };
+    }
+    with_menu_folders(v)
+}
+
+/// One shortcut in the Start menu's Programs folders.
+#[derive(Clone, Debug, Default)]
+struct MenuLink {
+    name: String,
+    target: String,
+    /// The app in Windows' own flat list this shortcut stands for; `None` for uninstallers, web links and the like.
+    app: Option<usize>,
+}
+
+/// A folder of the Start menu's Programs folder; the two roots (all users, then this user) are merged into one.
+#[derive(Clone, Debug, Default)]
+struct MenuFolder {
+    name: String,
+    links: Vec<MenuLink>,
+    folders: Vec<MenuFolder>,
+}
+
+fn merge_menu(dst: &mut MenuFolder, src: MenuFolder) {
+    for link in src.links {
+        if let Some(old) = dst.links.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&link.name)) {
+            *old = link;
+        } else {
+            dst.links.push(link);
+        }
+    }
+    for folder in src.folders {
+        if let Some(old) = dst.folders.iter_mut().find(|f| f.name.eq_ignore_ascii_case(&folder.name)) {
+            merge_menu(old, folder);
+        } else {
+            dst.folders.push(folder);
+        }
+    }
+}
+
+fn read_menu(dir: &Path, name: &str, depth: usize) -> MenuFolder {
+    use std::os::windows::fs::MetadataExt;
+    let mut out = MenuFolder { name: name.to_string(), ..Default::default() };
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for e in entries.flatten() {
+        let p = e.path();
+        let file_name = e.file_name().to_string_lossy().into_owned();
+        if file_name.eq_ignore_ascii_case("desktop.ini") || file_name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else { continue };
+        // Hidden and system shortcuts are Windows' own bookkeeping, not programs of the user's.
+        if meta.file_attributes() & 0x6 != 0 {
+            continue;
+        }
+        if meta.is_dir() {
+            // Start with Windows is a list of programs to launch at login, not a folder to browse in Start.
+            if depth == 0 && file_name.eq_ignore_ascii_case("Startup") {
+                continue;
+            }
+            let sub = read_menu(&p, &file_name, depth + 1);
+            if !sub.links.is_empty() || !sub.folders.is_empty() {
+                out.folders.push(sub);
+            }
+        } else {
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            // Web links and help files are not programs; the same rule `installed` applies to the flat list.
+            if !matches!(ext.as_str(), "lnk" | "appref-ms") {
+                continue;
+            }
+            let name = p.file_stem().map_or(file_name.clone(), |s| s.to_string_lossy().into_owned());
+            if name.is_empty() {
+                continue;
+            }
+            let path = p.to_string_lossy().into_owned();
+            let target = behind(&path).0;
+            let link = MenuLink { name, target, app: None };
+            // The per-user folder wins over the all-users one with the same shortcut name.
+            if let Some(old) = out.links.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&link.name)) {
+                *old = link;
+            } else {
+                out.links.push(link);
+            }
+        }
+    }
+    out
+}
+
+/// Which app of Windows' flat list a Start menu shortcut stands for: by target and name first, then by target alone
+/// when only one app has it, then by name when only one app has it. Uninstallers, read-me files and web links answer
+/// to no app and stay `None`.
+fn find_app(v: &[App], link: &MenuLink) -> Option<usize> {
+    if !link.target.is_empty() {
+        let by_target: Vec<usize> = (0..v.len()).filter(|&i| !v[i].target.is_empty() && v[i].target.eq_ignore_ascii_case(&link.target)).collect();
+        if let Some(i) = by_target.iter().copied().find(|&i| v[i].name.eq_ignore_ascii_case(&link.name)) {
+            return Some(i);
+        }
+        if by_target.len() == 1 {
+            return Some(by_target[0]);
+        }
+    }
+    let by_name: Vec<usize> = (0..v.len()).filter(|&i| v[i].name.eq_ignore_ascii_case(&link.name)).collect();
+    if by_name.len() == 1 {
+        Some(by_name[0])
+    } else {
+        by_name.iter().copied().find(|&i| v[i].target.is_empty())
+    }
+}
+
+fn match_menu(f: &mut MenuFolder, v: &[App]) {
+    for link in &mut f.links {
+        link.app = find_app(v, link);
+    }
+    for child in &mut f.folders {
+        match_menu(child, v);
+    }
+}
+
+/// Tidies a folder bottom-up: shortcuts Windows does not list as apps go, a folder with only one program (and no
+/// other folders) is no folder at all — its program takes its place — and a folder never lists one program twice.
+fn prune_menu(f: &mut MenuFolder) {
+    for child in &mut f.folders {
+        prune_menu(child);
+    }
+    f.links.retain(|l| l.app.is_some());
+    f.folders.retain(|c| !c.links.is_empty() || !c.folders.is_empty());
+    let mut i = 0;
+    while i < f.folders.len() {
+        let single = f.folders[i].folders.is_empty() && f.folders[i].links.len() == 1;
+        if single {
+            let link = f.folders.remove(i).links.remove(0);
+            if !f.links.iter().any(|l| l.app == link.app) {
+                f.links.push(link);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let mut seen: Vec<usize> = vec![];
+    f.links.retain(|l| match l.app {
+        Some(app) if !seen.contains(&app) => {
+            seen.push(app);
+            true
+        }
+        _ => false,
+    });
+    // A folder that only wraps one other folder (no programs of its own) is flattened away, as Start menus do.
+    if !f.name.is_empty() && f.links.is_empty() && f.folders.len() == 1 {
+        let child = f.folders.remove(0);
+        f.links = child.links;
+        f.folders = child.folders;
+    }
+}
+
+fn flatten_menu(f: &mut MenuFolder, prefix: &mut Vec<String>, out: &mut Vec<(Vec<String>, usize)>) {
+    for link in f.links.drain(..) {
+        if let Some(app) = link.app {
+            out.push((prefix.clone(), app));
+        }
+    }
+    for mut child in f.folders.drain(..) {
+        prefix.push(child.name.clone());
+        flatten_menu(&mut child, prefix, out);
+        prefix.pop();
+    }
+}
+
+/// Gives the apps that are in the Start menu's Programs folders their folder path. The apps come from `shell:AppsFolder`,
+/// which is flat; the Programs folders hold the same shortcuts arranged in folders, and are matched to the apps by
+/// target and name. Windows' own flat list stays the authority on what an app is: uninstallers and web links in the
+/// Programs folders are not added as apps, only the folders of the apps already there are filled in.
+fn with_menu_folders(mut v: Vec<App>) -> Vec<App> {
+    // All users first, this user's folders second: a shortcut of the same name in the user's folder wins.
+    let mut root = MenuFolder::default();
+    if let Some(program_data) = std::env::var_os("ProgramData") {
+        root = read_menu(&PathBuf::from(program_data).join(r"Microsoft\Windows\Start Menu\Programs"), "", 0);
+    }
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        let mine = read_menu(&PathBuf::from(app_data).join(r"Microsoft\Windows\Start Menu\Programs"), "", 0);
+        merge_menu(&mut root, mine);
+    }
+    match_menu(&mut root, &v);
+    prune_menu(&mut root);
+    let mut links = vec![];
+    flatten_menu(&mut root, &mut Vec::new(), &mut links);
+    for (folder, app) in links {
+        // The first folder a program is found in keeps it; a second shortcut to the same program is not a second app.
+        if v[app].folder.is_empty() && !folder.is_empty() {
+            v[app].folder = folder;
+        }
     }
     v
 }
@@ -227,6 +419,11 @@ fn behind(id: &str) -> (String, String) {
     let mut args = vec![0u16; 32_768];
     unsafe { ExpandEnvironmentStringsW(&HSTRING::from(prop(&i, &PKEY_Link_Arguments)), Some(&mut args)) };
     (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
+}
+
+/// The program a Start menu entry or app id starts, or empty when it has none behind it.
+pub fn target(id: &str) -> String {
+    behind(id).0
 }
 
 /// The icon of an app id or of any file. `px` is the wanted size in pixels.
@@ -610,6 +807,58 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn start_menu_folders_fold_promote_and_lose_what_is_not_an_app() {
+        let app = |name: &str, target: &str| App { id: name.into(), name: name.into(), target: target.into(), ..Default::default() };
+        let apps = vec![
+            app("Calculator", r"C:\Windows\calc.exe"),
+            app("Notepad", r"C:\Windows\notepad.exe"),
+            app("Paint", r"C:\Windows\mspaint.exe"),
+            app("Git Bash", r"C:\Git\bash.exe"),
+            app("Git GUI", r"C:\Git\gui.exe"),
+            app("Eagle", r"C:\Eagle\eagle.exe"),
+        ];
+        let link = |name: &str, target: &str| MenuLink { name: name.into(), target: target.into(), app: None };
+        let folder = |name: &str, links: Vec<MenuLink>, folders: Vec<MenuFolder>| MenuFolder { name: name.into(), links, folders };
+        let mut root = MenuFolder {
+            folders: vec![
+                // Three apps stay a folder.
+                folder("Accessories", vec![link("Calculator", r"C:\Windows\calc.exe"), link("Notepad", r"C:\Windows\notepad.exe"), link("Paint", r"C:\Windows\mspaint.exe")], vec![]),
+                // An uninstaller is not an app: Eagle is left alone, so its folder gives way to the app at the top.
+                folder("Eagle", vec![link("Eagle", r"C:\Eagle\eagle.exe"), link("Uninstall Eagle", r"C:\Eagle\unins.exe")], vec![]),
+                // A vendor folder with the programs in a sub-folder: the programs move up, and a single one moves out.
+                folder(
+                    "Git",
+                    vec![],
+                    vec![folder("Git Tools", vec![link("Git Bash", r"C:\Git\bash.exe"), link("Git GUI", r"C:\Git\gui.exe"), link("Read me", r"C:\Git\readme.txt")], vec![])],
+                ),
+                // A folder of nothing Windows lists as an app disappears whole.
+                folder("Empty Co", vec![link("Uninstall", r"C:\Empty\unins.exe")], vec![]),
+                // Hidden chain of one app each: promoted all the way to the top.
+                folder("One", vec![], vec![folder("Two", vec![], vec![folder("Three", vec![link("Paint", r"C:\Windows\mspaint.exe")], vec![])])]),
+            ],
+            ..Default::default()
+        };
+        match_menu(&mut root, &apps);
+        prune_menu(&mut root);
+        let mut links = vec![];
+        flatten_menu(&mut root, &mut Vec::new(), &mut links);
+        let of = |name: &str| links.iter().find(|(_, i)| apps[*i].name == name).map(|(f, _)| f.clone()).unwrap();
+        assert_eq!(of("Notepad"), ["Accessories"]);
+        assert_eq!(of("Git Bash"), ["Git"]);
+        assert_eq!(of("Git GUI"), ["Git"]);
+        assert_eq!(of("Eagle"), Vec::<String>::new(), "a single-program folder is no folder");
+        assert_eq!(of("Paint"), Vec::<String>::new(), "the first folder keeps it; the single-app chain is gone");
+        assert!(links.iter().all(|(_, i)| apps[*i].name != "Uninstall Eagle" && apps[*i].name != "Read me"));
+        assert!(root.folders.iter().all(|f| f.name != "Empty Co" && f.name != "One"));
+        // Six different apps; Paint's second shortcut (the promoted chain) is left out when the folders are handed out.
+        let mut seen: Vec<usize> = links.iter().map(|(_, i)| *i).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 6);
+        assert_eq!(links.iter().filter(|(_, i)| apps[*i].name == "Paint").count(), 2);
+    }
+
     #[test]
     fn a_shortcut_keeps_its_arguments() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
