@@ -50,7 +50,16 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
-    Files(String, Vec<os::files::Hit>),
+    /// The words asked, whether only files were asked for, and what was found.
+    Files(String, bool, Vec<os::files::Hit>),
+    /// The words after `:` and what Bing says people type next.
+    Suggest(String, Vec<String>),
+    /// The line that was typed and what the page it names says about itself.
+    Preview(String, Option<smooth_core::page::Preview>),
+    /// Which run, and what PowerShell printed (or what went wrong).
+    Shell(u64, Result<String, String>),
+    /// Which fetch, and the panel a module made of its answer.
+    Plugin(u64, Result<smooth_core::plug::Panel, String>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -295,24 +304,95 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+/// Files for Start: Everything first when it can answer, the index Windows keeps otherwise.
+/// `only`: the words came after `+`, so no letter limit applies and the list is all files.
+pub fn files(link: &Link, query: String, only: bool, everything: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if everything {
+            match os::everything::search(&query, MAX, false) {
+                os::everything::Outcome::Hits(hits) => {
+                    if current() {
+                        link.send(Msg::Files(query, only, hits));
+                    }
+                    return;
+                }
+                // Everything runs and has nothing: the Windows index would not either.
+                os::everything::Outcome::None => {
+                    if current() {
+                        link.send(Msg::Files(query, only, vec![]));
+                    }
+                    return;
+                }
+                os::everything::Outcome::Unavailable => {}
+            }
+        }
         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
         if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
+            link.send(Msg::Files(query.clone(), only, hits.clone()));
         }
         if hits.len() < MAX && current() {
             let more = os::files::elsewhere(&query, MAX - hits.len());
             if !more.is_empty() && current() {
                 hits.extend(more);
-                link.send(Msg::Files(query, hits));
+                link.send(Msg::Files(query, only, hits));
             }
         }
+    });
+}
+
+static SUGGESTED: AtomicU64 = AtomicU64::new(0);
+/// What people type after `q`, from Bing. 600 ms at most, and only the last question counts.
+pub fn suggest(link: &Link, q: String) {
+    let link = link.clone();
+    let turn = SUGGESTED.fetch_add(1, SeqCst) + 1;
+    thread("suggest", move || {
+        let url = format!("https://api.bing.com/qsonhs.aspx?type=cb&q={}&cb=window.bing.sug", smooth_core::search::encode(&q));
+        let list =
+            os::web::request("GET", &url, &[], None, 256 << 10, &[], 600, 600, |_| {}).ok().filter(|r| r.status == 200).map(|r| smooth_core::page::bing_suggestions(&r.text(), 6)).unwrap_or_default();
+        if SUGGESTED.load(SeqCst) == turn {
+            link.send(Msg::Suggest(q, list));
+        }
+    });
+}
+
+static PREVIEWED: AtomicU64 = AtomicU64::new(0);
+/// Asks the page a typed address names what it is called and what it is about. Three seconds at most.
+pub fn preview(link: &Link, typed: String, url: String) {
+    let link = link.clone();
+    let turn = PREVIEWED.fetch_add(1, SeqCst) + 1;
+    thread("preview", move || {
+        let p = os::web::request("GET", &url, &[("Accept", "text/html")], None, 256 << 10, &[], 3000, 3000, |_| {})
+            .ok()
+            .filter(|r| (200..300).contains(&r.status))
+            .map(|r| smooth_core::page::preview(&r.text(), &url));
+        if PREVIEWED.load(SeqCst) == turn {
+            link.send(Msg::Preview(typed, p));
+        }
+    });
+}
+
+/// Runs a PowerShell command for the shell panel; the answer remembers which run it belongs to.
+pub fn powershell(link: &Link, cmd: String, token: u64) {
+    let link = link.clone();
+    thread("powershell", move || {
+        let r = os::powershell::run(&cmd, os::powershell::TIMEOUT);
+        link.send(Msg::Shell(token, r));
+    });
+}
+
+static PLUGGED: AtomicU64 = AtomicU64::new(0);
+/// Runs one plug-in module's fetch on a worker thread.
+pub fn plugin(link: &Link, id: String, request: smooth_core::plug::Request, key: String, token: u64) {
+    let link = link.clone();
+    PLUGGED.fetch_add(1, SeqCst);
+    thread("plugin", move || {
+        let r = crate::plugins::load(&id, &request, &key);
+        link.send(Msg::Plugin(token, r));
     });
 }
 

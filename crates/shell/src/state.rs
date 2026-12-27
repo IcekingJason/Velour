@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Tile};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -45,6 +45,10 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// What a plug-in module shows: a quote, a hot list. The panel is in `State::module`.
+    Plugin,
+    /// What one PowerShell command printed. In `State::shell`.
+    Shell,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,8 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    /// One tile of the quick-launch grid in Start, by its place there.
+    Tile(usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -116,6 +122,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// What is typed into a plug-in module's own line.
+    Module,
+    /// The alias of a quick-launch tile, while it is being written.
+    TileAlias,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +213,23 @@ pub enum Act {
     Submit(Field),
     Slide(Slide),
     Result(usize),
+    /// Run this command in PowerShell and show what it prints.
+    Shell(String),
+    /// A tile of the quick-launch grid was clicked: open what it stands for.
+    TileOpen(usize),
+    /// Move a tile by this many places (`-1`, `1`), or to an index for a drag.
+    TileMove(usize, isize),
+    /// Take a tile off the grid.
+    TileRemove(usize),
+    /// Put this tile on the quick-launch grid, or take it off when it is already there.
+    TilePin(Tile),
+    /// Write another trigger alias for a tile.
+    TileAlias(usize),
+    /// Open or copy a row of the module panel, or choose one of its chips.
+    ModuleItem(usize),
+    ModuleChip(usize),
+    /// Ask the module for its content again.
+    ModuleRetry,
     Session(Session),
     Wifi(bool),
     RefreshWifi,
@@ -320,6 +347,21 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// What the PowerShell panel shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellOut {
+    pub cmd: String,
+    /// Which run this is; an answer to an older one is dropped.
+    pub token: u64,
+    pub state: ShellState,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShellState {
+    Running,
+    Done(String),
+    Failed(String),
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -413,6 +455,21 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// The words `suggest` was last asked for, and what Bing said.
+    pub suggest: Option<(String, Vec<String>)>,
+    /// The plug-in panel that is open, its highlighted row, and which fetch it waits for.
+    pub module: Option<smooth_core::plug::Panel>,
+    pub module_sel: usize,
+    pub module_token: u64,
+    /// What the PowerShell panel shows, and which run it waits for.
+    pub shell: Option<ShellOut>,
+    pub shell_token: u64,
+    /// The tile whose alias is being written, if any.
+    pub tile_edit: Option<usize>,
+    /// The order of the quick-launch tiles being tried out while one is dragged.
+    pub tile_drag: Option<Vec<Tile>>,
+    /// The tile chosen with the keyboard, if any.
+    pub tile_sel: Option<usize>,
 
     // The interface itself.
     pub tab: Tab,
@@ -498,6 +555,15 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            suggest: None,
+            module: None,
+            module_sel: 0,
+            module_token: 0,
+            shell: None,
+            shell_token: 0,
+            tile_edit: None,
+            tile_drag: None,
+            tile_sel: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,

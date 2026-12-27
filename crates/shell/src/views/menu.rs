@@ -78,6 +78,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::Tile(index) => {
+            use smooth_core::config::TileKind;
+            let tiles = super::start::tiles(st);
+            let Some(t) = tiles.get(*index) else { return vec![] };
+            let mut v = vec![i(g::WINDOW, tr("Open"), super::start::tile_open(t))];
+            match t.kind {
+                TileKind::File => {
+                    v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(t.target.clone())));
+                    v.push(i(g::COPY, tr("Copy the path"), Act::Copy(t.target.clone())));
+                }
+                TileKind::Site | TileKind::Web => {
+                    v.push(i(g::COPY, tr("Copy the link"), Act::Copy(t.target.clone())));
+                }
+                TileKind::App => {}
+            }
+            v.push(None);
+            v.push(i(g::KEY, tr("Set alias…"), Act::TileAlias(*index)));
+            if *index > 0 {
+                v.push(i(g::LEFT, tr("Move left"), Act::TileMove(*index, -1)));
+            }
+            if *index + 1 < tiles.len() {
+                v.push(i(g::RIGHT, tr("Move right"), Act::TileMove(*index, 1)));
+            }
+            v.push(None);
+            v.push(i(g::UNPIN, tr("Remove from Start"), Act::TileRemove(*index)));
+            v
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };

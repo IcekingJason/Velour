@@ -5,6 +5,7 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Tile;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -80,13 +81,62 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
+                let mut v = crate::views::start::tiles(&self.st);
+                v.retain(|t| !(t.kind == smooth_core::config::TileKind::App && t.target == id));
                 if on {
-                    v.push(id);
+                    v.push(Tile { kind: smooth_core::config::TileKind::App, target: id, alias: String::new(), name: String::new() });
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.save_tiles(v);
             }
+            Act::TilePin(t) => {
+                let mut v = crate::views::start::tiles(&self.st);
+                if let Some(at) = v.iter().position(|x| x.kind == t.kind && x.target == t.target) {
+                    v.remove(at);
+                } else {
+                    v.push(t);
+                }
+                self.save_tiles(v);
+            }
+            Act::TileOpen(i) => {
+                if let Some(t) = crate::views::start::tiles(&self.st).get(i) {
+                    let a = crate::views::start::tile_open(t);
+                    self.act(a, at);
+                }
+            }
+            Act::TileMove(i, delta) => {
+                let mut v = crate::views::start::tiles(&self.st);
+                if i < v.len() {
+                    let to = (i as isize + delta).clamp(0, v.len() as isize - 1) as usize;
+                    if to != i {
+                        smooth_core::layout::move_item(&mut v, i, to);
+                        self.st.tile_sel = Some(to);
+                        self.save_tiles(v);
+                    }
+                }
+            }
+            Act::TileRemove(i) => {
+                let mut v = crate::views::start::tiles(&self.st);
+                if i < v.len() {
+                    v.remove(i);
+                    self.st.tile_sel = self.st.tile_sel.filter(|s| *s < v.len());
+                    if self.st.tile_edit == Some(i) {
+                        self.st.tile_edit = None;
+                    }
+                    self.save_tiles(v);
+                }
+            }
+            Act::TileAlias(i) => {
+                let v = crate::views::start::tiles(&self.st);
+                let Some(t) = v.get(i) else { return };
+                self.st.tile_edit = Some(i);
+                self.st.drafts.insert(Field::TileAlias, TextBox::new(&crate::views::start::tidy_alias(&t.alias)));
+                self.set_field(Some(Field::TileAlias));
+                self.dirty |= topic::VIEW;
+            }
+            Act::Shell(cmd) => self.run_shell(cmd, at.monitor),
+            Act::ModuleItem(i) => self.module_item(i, at),
+            Act::ModuleChip(i) => self.module_chip(i),
+            Act::ModuleRetry => self.module_fetch(),
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -608,6 +658,31 @@ impl App {
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::TileAlias => {
+                // An alias is a short word without the `@`; another tile with the same alias leaves it.
+                let alias: String = crate::views::start::tidy_alias(&text).chars().take(16).collect();
+                if let Some(i) = self.st.tile_edit.take() {
+                    let mut v = crate::views::start::tiles(&self.st);
+                    if i < v.len() {
+                        if !alias.is_empty() {
+                            for (k, t) in v.iter_mut().enumerate() {
+                                if k != i && crate::views::start::tidy_alias(&t.alias) == alias {
+                                    t.alias.clear();
+                                }
+                            }
+                        }
+                        v[i].alias = alias;
+                        self.save_tiles(v);
+                    }
+                }
+                self.st.drafts.insert(Field::TileAlias, TextBox::default());
+                self.set_field(None);
+                self.dirty |= topic::VIEW | topic::SEARCH;
+            }
+            Field::Module => {
+                // Enter in a module's line asks it again with the new words.
+                self.module_fetch();
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.

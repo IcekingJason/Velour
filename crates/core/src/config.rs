@@ -129,6 +129,52 @@ impl Island {
     }
 }
 
+/// What a tile pinned to Start opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TileKind {
+    /// An app id from the app list.
+    App,
+    /// A site from the built-in shelf, by its address.
+    Site,
+    /// A file or a folder.
+    File,
+    /// Any other address.
+    Web,
+}
+
+/// One tile of the quick-launch grid in Start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tile {
+    pub kind: TileKind,
+    /// App id, site address, file path or web address.
+    pub target: String,
+    /// Typed in search (`@rs` or `rs`) to put the tile first. Empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alias: String,
+    /// What the tile says. Empty for apps, which know their own names.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+/// A pin in the Start grid: a tile, or a bare app id as versions before tiles wrote them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StartPin {
+    Id(String),
+    Tile(Tile),
+}
+
+impl StartPin {
+    /// The tile it stands for. A bare id is an app.
+    pub fn tile(&self) -> Tile {
+        match self {
+            StartPin::Id(id) => Tile { kind: TileKind::App, target: id.clone(), alias: String::new(), name: String::new() },
+            StartPin::Tile(t) => t.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -142,6 +188,14 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub uapi: Uapi,
+}
+
+/// Keys for services that ask for one. Empty means what a guest gets.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Uapi {
+    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -203,7 +257,8 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
-    pub start_pins: Option<Vec<String>>,
+    /// The quick-launch grid of Start. `None` until the first change: then the taskbar's own pins are used.
+    pub start_pins: Option<Vec<StartPin>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -254,6 +309,10 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Ask Bing for what people type after `:`.
+    pub suggest: bool,
+    /// Everything (es.exe or its DLL) finds files when it is installed, ahead of the Windows index.
+    pub everything: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -371,7 +430,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, suggest: true, everything: true }
     }
 }
 impl Default for Alerts {
@@ -435,6 +494,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            uapi: section(&t, "uapi"),
         };
         c.repair();
         c
@@ -501,6 +561,25 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn start_tiles_read_old_pins_and_keep_their_own_fields() {
+        // Versions before tiles wrote plain app ids.
+        let old = Config::parse("[bar]\nstart_pins = [\"notepad\", \"steam:10\"]\n");
+        let pins = old.bar.start_pins.unwrap();
+        assert_eq!(pins, vec![StartPin::Id("notepad".into()), StartPin::Id("steam:10".into())]);
+        assert_eq!(pins[0].tile(), Tile { kind: TileKind::App, target: "notepad".into(), alias: String::new(), name: String::new() });
+        // Tiles come back as tables with just the fields that are set.
+        let mut c = Config::default();
+        c.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() }), StartPin::Id("notepad".into())]);
+        let text = toml::to_string_pretty(&c).unwrap();
+        // Tiles are written as tables, not as bare strings; only a tile without an alias is still a plain id.
+        assert!(text.contains("kind = \"site\"") && text.contains("alias = \"gh\""), "{text}");
+        assert!(text.contains("\"notepad\""), "{text}");
+        assert_eq!(Config::parse(&text).bar.start_pins, c.bar.start_pins);
+        assert_eq!(Config::parse("[uapi]\nkey = \"k\"\n").uapi.key, "k");
+        assert!(Config::default().search.suggest && Config::default().search.everything);
     }
 
     #[test]

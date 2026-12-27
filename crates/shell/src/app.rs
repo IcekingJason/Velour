@@ -64,6 +64,12 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    /// What people type after `:` in Start.
+    Suggest,
+    /// What the page an address names says about itself.
+    Preview,
+    /// A module panel's line changed: fetch again once typing pauses.
+    Module,
     Towns,
     Rescan,
     Weather,
@@ -633,9 +639,35 @@ impl App {
                 }
             }
             Tick::Files => {
+                let raw = self.st.draft(Field::Search).trim().to_string();
+                let (q, only) = match smooth_core::search::file_only(&raw) {
+                    Some(rest) => (rest.to_string(), true),
+                    None => (raw, false),
+                };
+                let on = only || self.st.cfg.search.files;
+                if on && !q.is_empty() && (only || q.chars().count() >= 2) {
+                    jobs::files(&self.link, q, only, self.st.cfg.search.everything);
+                }
+            }
+            Tick::Suggest => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                if self.st.cfg.search.suggest && self.panel() == Some(&What::Start) {
+                    if let Some(rest) = smooth_core::search::suggestions(&q).filter(|r| !r.is_empty()) {
+                        jobs::suggest(&self.link, rest.to_string());
+                    }
+                }
+            }
+            Tick::Preview => {
+                let q = self.st.draft(Field::Search).trim().to_string();
+                if self.panel() == Some(&What::Start) {
+                    if let Some(url) = smooth_core::search::as_url(&q) {
+                        jobs::preview(&self.link, q, url);
+                    }
+                }
+            }
+            Tick::Module => {
+                if self.panel() == Some(&What::Plugin) {
+                    self.module_fetch();
                 }
             }
             Tick::Towns => {
@@ -1052,11 +1084,16 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
-                let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
+                let is_app = |p: &smooth_core::config::StartPin| {
+                    let t = p.tile();
+                    t.kind == smooth_core::config::TileKind::App && t.target == id
+                };
+                let start = st.cfg.bar.start_pins.clone().filter(|v| v.iter().any(&is_app));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
                 if start.is_some() || bar.is_some() {
                     let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
-                    let (start, bar) = (start.map(without), bar.map(without));
+                    let start = start.map(|v| v.into_iter().filter(|p| !is_app(p)).collect::<Vec<_>>());
+                    let bar = bar.map(without);
                     self.set(|c| {
                         c.bar.start_pins = start.or(c.bar.start_pins.take());
                         c.bar.pins = bar.or(c.bar.pins.take());
@@ -1083,12 +1120,79 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
-            Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
+            Msg::Files(q, only, v) => {
+                let raw = st.draft(Field::Search).trim();
+                let (cur, cur_only) = smooth_core::search::file_only(raw).map_or((raw, false), |rest| (rest, true));
+                if cur == q && cur_only == only {
+                    let found: Vec<Hit> = v.iter().map(|f| crate::search::file_hit(st, f)).collect();
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
+                    st.results.extend(found);
                     crate::search::sort(&mut st.results);
+                    st.selected = st.selected.min(st.results.len().saturating_sub(1));
                     self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Suggest(q, list) => {
+                let raw = st.draft(Field::Search).trim();
+                if smooth_core::search::suggestions(raw) == Some(q.as_str()) {
+                    st.suggest = Some((q, list));
+                    if self.panel() == Some(&What::Start) {
+                        self.refresh_search();
+                    }
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Preview(typed, Some(p)) => {
+                let mut changed = false;
+                if st.draft(Field::Search).trim() == typed {
+                    let url = smooth_core::search::as_url(&typed);
+                    for h in st.results.iter_mut() {
+                        if h.kind != tr("Web") {
+                            continue;
+                        }
+                        if let Act::Url(u) = &h.act {
+                            if Some(u.as_str()) == url.as_deref() {
+                                if !p.title.is_empty() {
+                                    h.title = p.title.clone();
+                                }
+                                if !p.description.is_empty() {
+                                    let mut d: String = p.description.chars().take(90).collect();
+                                    if p.description.chars().count() > 90 {
+                                        d.push('…');
+                                    }
+                                    h.sub = d;
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Preview(..) => {}
+            Msg::Shell(token, result) => {
+                if let Some(sh) = st.shell.as_mut().filter(|s| s.token == token) {
+                    sh.state = match result {
+                        Ok(text) => ShellState::Done(text),
+                        Err(why) => ShellState::Failed(why),
+                    };
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Plugin(token, result) => {
+                if st.module_token == token {
+                    match result {
+                        Ok(panel) => st.module = Some(panel),
+                        Err(why) => {
+                            if let Some(p) = st.module.as_mut() {
+                                p.status = smooth_core::plug::Status::Failed(why);
+                            }
+                        }
+                    }
+                    st.module_sel = 0;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::Weather(w) => match w {
@@ -1383,9 +1487,31 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        // A tile that stands for an app goes by the app id, so only those are mended; sites, files and pages stay.
+        let mend_tiles = |v: &[smooth_core::config::StartPin]| -> Vec<smooth_core::config::StartPin> {
+            v.iter()
+                .map(|p| match p.tile() {
+                    t if t.kind == smooth_core::config::TileKind::App => {
+                        let one = std::slice::from_ref(&t.target);
+                        mend(one).into_iter().next().map_or(smooth_core::config::StartPin::Tile(t.clone()), smooth_core::config::StartPin::Id)
+                    }
+                    t => smooth_core::config::StartPin::Tile(t),
+                })
+                .collect()
+        };
+        let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let start = st.cfg.bar.start_pins.as_deref().map(mend_tiles).filter(|v| Some(v) != st.cfg.bar.start_pins.as_ref());
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        if bar != st.cfg.bar.pins || start.is_some() {
+            self.set(|c| {
+                if bar.is_some() {
+                    c.bar.pins = bar;
+                }
+                if let Some(v) = start {
+                    c.bar.start_pins = Some(v);
+                }
+            });
+        }
     }
 
     /// Read the list of windows and match them with apps.
@@ -1704,6 +1830,11 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
+            What::Plugin => {
+                self.st.module_sel = 0;
+                self.set_field(Some(Field::Module));
+            }
+            What::Shell => {}
             What::Clips => self.open_clips(),
             What::Home => {
                 self.st.day = self.st.today();

@@ -38,6 +38,10 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A tile being moved to another place in the quick-launch grid; `from` is where it is now.
+    Tile {
+        from: usize,
+    },
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -45,6 +49,7 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
+const TILE_DRAG: f32 = 6.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -130,6 +135,24 @@ impl App {
                 if *button != Button::Left {
                     return;
                 }
+                // A tile of the quick-launch grid, dragged: it changes places with the tiles it passes over.
+                if far > TILE_DRAG {
+                    let tile = self.screens[n].spot(*slot, *place).and_then(|(s, _)| match &s.act {
+                        Act::TileOpen(i) => Some(*i),
+                        _ => None,
+                    });
+                    if let Some(from) = tile {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Tile { from };
+                        self.st.tile_drag = Some(crate::views::start::tiles(&self.st));
+                        self.st.tile_sel = Some(from);
+                        self.drag_tile(n, x, y);
+                        return;
+                    }
+                }
                 match (slot, drag.clone()) {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
@@ -172,6 +195,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Tile { .. } => self.drag_tile(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -475,6 +499,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Tile { .. } => self.drop_tile(),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -503,6 +528,7 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
+            Grab::Tile { .. } => self.drop_tile(),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -589,6 +615,33 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
+    /// While a tile is dragged, the order in `State::tile_drag` follows the pointer: it takes the place of
+    /// whichever tile it is over. The settings are written once, when it is let go.
+    fn drag_tile(&mut self, n: usize, x: f32, y: f32) {
+        let to = match self.screens[n].hit(&self.st, x, y) {
+            Some((slot, Some(place))) => self.screens[n].spot(slot, place).and_then(|(s, _)| match &s.act {
+                Act::TileOpen(j) => Some(*j),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let Some(to) = to else { return };
+        let Grab::Tile { from, .. } = &mut self.grab else { return };
+        let Some(tiles) = self.st.tile_drag.as_mut() else { return };
+        if to == *from || *from >= tiles.len() || to >= tiles.len() {
+            return;
+        }
+        smooth_core::layout::move_item(tiles, *from, to);
+        *from = to;
+        self.st.tile_sel = Some(to);
+        self.dirty |= topic::SEARCH | topic::VIEW;
+    }
+    fn drop_tile(&mut self) {
+        if let Some(tiles) = self.st.tile_drag.take() {
+            self.save_tiles(tiles);
+        }
+        self.dirty |= topic::SEARCH | topic::VIEW;
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
@@ -647,6 +700,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Plugin => Some(Field::Module),
             _ => None,
         }
     }
@@ -772,9 +826,29 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                let q = self.st.draft(f).trim().to_string();
+                // A module's trigger word opens it straight away: `一言`, `热榜 微博`.
+                if self.panel() == Some(&What::Start) {
+                    if let Some((plugin, rest)) = crate::plugins::trigger(&q) {
+                        self.open_module(plugin, rest);
+                        return;
+                    }
+                }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                self.st.tile_sel = None;
+                // What people type next after `:`; a page's own name for an address.
+                if smooth_core::search::suggestions(&q).is_some_and(|r| !r.is_empty()) && self.st.cfg.search.suggest {
+                    self.later(Tick::Suggest, 180);
+                }
+                if smooth_core::search::as_url(&q).is_some() {
+                    self.later(Tick::Preview, 320);
+                }
+                self.later(Tick::Files, 260);
                 self.dirty |= topic::SEARCH;
+            }
+            Field::Module => {
+                self.later(Tick::Module, 220);
+                self.dirty |= topic::EDIT | topic::VIEW;
             }
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
@@ -800,6 +874,13 @@ impl App {
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
+                if self.st.field == Some(Field::TileAlias) {
+                    // Leaving an alias as it was.
+                    self.st.tile_edit = None;
+                    self.set_field(None);
+                    self.dirty |= topic::VIEW;
+                    return;
+                }
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
                         self.st.drafts.insert(f, TextBox::default());
@@ -826,12 +907,57 @@ impl App {
                 }
                 return;
             }
+            VK_UP | VK_DOWN if self.panel() == Some(&What::Plugin) && self.focus.is_none() && !menu => {
+                let n = self.st.module.as_ref().map_or(0, |p| p.items.len().min(7));
+                if n > 0 {
+                    self.st.module_sel = (self.st.module_sel + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
+            // In the quick-launch grid: arrows choose a tile, Alt + left/right moves it.
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.panel() == Some(&What::Start) && !searching && self.focus.is_none() && !menu => {
+                let n = crate::views::start::tiles(&self.st).len();
+                let alt = win::held(VK_MENU);
+                if alt && matches!(k, VK_LEFT | VK_RIGHT) {
+                    if let Some(i) = self.st.tile_sel {
+                        self.act(Act::TileMove(i, if k == VK_LEFT { -1 } else { 1 }), self.keyboard());
+                    }
+                    return;
+                }
+                if n > 0 {
+                    const COLS: usize = 6;
+                    let back = matches!(k, VK_UP | VK_LEFT);
+                    let cur = self.st.tile_sel.map_or(if back { n - 1 } else { 0 }, |c| c.min(n - 1));
+                    let next = match k {
+                        VK_LEFT => cur.saturating_sub(1),
+                        VK_RIGHT => (cur + 1).min(n - 1),
+                        VK_UP => cur.saturating_sub(COLS),
+                        _ => (cur + COLS).min(n - 1),
+                    };
+                    self.st.tile_sel = Some(next);
+                    self.dirty |= topic::SEARCH | topic::VIEW;
+                }
+                return;
+            }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());
+                    }
+                } else if self.st.field == Some(Field::TileAlias) {
+                    self.submit(Field::TileAlias);
+                } else if self.panel() == Some(&What::Plugin) {
+                    self.module_item(self.st.module_sel, self.keyboard());
+                } else if self.panel() == Some(&What::Start) && self.st.tile_sel.is_some() {
+                    let i = self.st.tile_sel.unwrap_or(0);
+                    self.act(Act::TileOpen(i), self.keyboard());
+                } else if self.panel() == Some(&What::Shell) {
+                    let text = crate::views::shell::output(&self.st);
+                    if !text.is_empty() {
+                        self.act(Act::Copy(text), self.keyboard());
                     }
                 } else if let Some(f) = self.st.field {
                     self.submit(f);

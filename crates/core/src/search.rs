@@ -100,6 +100,26 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     Some((name, format!("{base}{}", encode(rest))))
 }
 
+/// `+report` asks for files only, from the first letter on. The part after the sign, trimmed.
+pub fn file_only(q: &str) -> Option<&str> {
+    let q = q.trim();
+    let rest = q.strip_prefix('+').or_else(|| q.strip_prefix('＋'))?;
+    Some(rest.trim())
+}
+
+/// `:words` (or `：words`) asks the web what people type next. `Some("")` for the sign alone.
+pub fn suggestions(q: &str) -> Option<&str> {
+    let q = q.trim();
+    let rest = q.strip_prefix(':').or_else(|| q.strip_prefix('：'))?;
+    Some(rest.trim())
+}
+
+/// `>command` runs it in PowerShell and shows what it printed.
+pub fn shell_command(q: &str) -> Option<&str> {
+    let rest = q.trim().strip_prefix('>').or_else(|| q.trim().strip_prefix('＞'))?.trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -162,5 +182,19 @@ mod tests {
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+    }
+    #[test]
+    fn signs_lead_to_their_own_modes() {
+        assert_eq!(file_only("+report 2026"), Some("report 2026"));
+        assert_eq!(file_only("＋report"), Some("report"));
+        assert_eq!(file_only("+"), Some(""));
+        assert_eq!(file_only("report+"), None);
+        assert_eq!(suggestions(": rust"), Some("rust"));
+        assert_eq!(suggestions("：中文"), Some("中文"));
+        assert_eq!(suggestions(":"), Some(""));
+        assert_eq!(suggestions("rust: lang"), None);
+        assert_eq!(shell_command("> Get-Date"), Some("Get-Date"));
+        assert_eq!(shell_command(">"), None);
+        assert_eq!(shell_command("a > b"), None);
     }
 }

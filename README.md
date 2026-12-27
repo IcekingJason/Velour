@@ -3,6 +3,12 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
+> **Fork.** This is [IcekingJason/smooth](https://github.com/IcekingJason/smooth), a fork of
+> [fursonek/smooth](https://github.com/fursonek/smooth) under the same GPL-3.0 licence and the same rule: **no WebView,
+> no browser engine**. It adds a quick-launch grid of mixed tiles with trigger aliases, file search through Everything,
+> web suggestions and page previews, unit conversion, PowerShell commands, and plug-in modules on uAPI (starting with
+> 一言). What changed and how to add a module: [docs/FORK.md](docs/FORK.md).
+
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program

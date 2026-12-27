@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Fork build (unreleased)
+
+### New
+
+- The quick-launch grid in Start holds apps, sites, files and web pages side by side. Drag a tile to move it, choose one
+  with the arrow keys and move it with Alt+← / Alt+→, give it a trigger alias (`@rs`) in its right-click menu, and pin
+  files, sites and addresses straight from a search row. Typing an alias brings its tile first.
+- File search asks Everything first when it is installed (`Everything64.dll`, then `es.exe`), and falls back to the
+  Windows index. `+report` searches files only, from the first letter on.
+- Sites people type by name (`b站`, `gh`, `yt`, `视频`, a typo away from one) open straight from search.
+- `10 km to mi`, `100 c to f`, `2 gb in mb`: units are converted in search, and Enter copies the answer.
+- `:rust` asks Bing what people type next and puts the suggestions above the web search row. A typed address shows the
+  page's own title and description once it answers.
+- `>command` runs it in PowerShell and shows what it printed; Enter copies the output.
+- Plug-in modules on uAPI, drawn in one native panel with the same glass and springs: the first is 一言 (`一言`,
+  `hitokoto`) — Enter copies the quote, refresh asks for another. No WebView anywhere.
+
+### Better
+
+- New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
+  translated.
+
 ## 0.6.0
 
 ### New

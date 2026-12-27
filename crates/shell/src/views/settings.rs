@@ -305,11 +305,15 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Use Everything"), tr("When Everything is installed, it searches the whole disk; “+” asks for files only"), cfg.search.everything, |c| c.search.everything ^= true);
+            l.toggle(tr("Web suggestions"), tr("After “:” Bing says what people type next"), cfg.search.suggest, |c| c.search.suggest ^= true);
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            l.note(tr("Signs: “+” finds files only, “:” asks the web, “>” runs a command in PowerShell, “@alias” opens a pinned tile."));
+            l.note(tr("Type “10 km to mi” or “100 c to f” to convert units; type “一言” for a quote."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));

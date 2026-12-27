@@ -139,6 +139,41 @@ fn main() {
                 println!("{} choices", wallpaper::choices(60).len());
             }
             "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
+            "everything" => {
+                for q in std::env::args().skip(2) {
+                    let t = Instant::now();
+                    match everything::search(&q, 8, false) {
+                        everything::Outcome::Hits(h) => {
+                            println!("{q}: {} hits in {:?}", h.len(), t.elapsed());
+                            for x in h {
+                                println!("   {} ({})", x.path, if x.folder { "folder" } else { "file" });
+                            }
+                        }
+                        everything::Outcome::None => println!("{q}: Everything answered, nothing found, in {:?}", t.elapsed()),
+                        everything::Outcome::Unavailable => println!("{q}: Everything is not available ({:?})", t.elapsed()),
+                    }
+                }
+            }
+            "uapi" => match uapi::get("https://uapis.cn/api/v1/saying", std::env::args().nth(2).as_deref().unwrap_or(""), 8000) {
+                Ok(a) => println!("quota {:?}\n{}", a.quota, a.body),
+                Err(e) => println!("failed: {}", e.message()),
+            },
+            "suggest" => {
+                let q = std::env::args().nth(2).unwrap_or_default();
+                let url = format!("https://api.bing.com/qsonhs.aspx?type=cb&q={}&cb=window.bing.sug", smooth_core::search::encode(&q));
+                match web::request("GET", &url, &[], None, 256 << 10, &[], 600, 600, |_| {}) {
+                    Ok(r) => println!("{} {:?}", r.status, smooth_core::page::bing_suggestions(&r.text(), 6)),
+                    Err(e) => println!("failed: {e}"),
+                }
+            }
+            "preview" => {
+                let url = std::env::args().nth(2).unwrap_or_default();
+                match web::request("GET", &url, &[("Accept", "text/html")], None, 256 << 10, &[], 3000, 3000, |_| {}) {
+                    Ok(r) => println!("{} {:?}", r.status, smooth_core::page::preview(&r.text(), &url)),
+                    Err(e) => println!("failed: {e}"),
+                }
+            }
+            "ps" => println!("{:?}", powershell::run(&std::env::args().skip(2).collect::<Vec<_>>().join(" "), powershell::TIMEOUT)),
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);

@@ -99,11 +99,136 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "tiles" => {
+            use smooth_core::config::{StartPin, Tile, TileKind};
+            st.cfg.bar.start_pins = Some(vec![
+                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() }),
+                StartPin::Tile(Tile { kind: TileKind::App, target: "notepad".into(), alias: "np".into(), name: String::new() }),
+                StartPin::Tile(Tile { kind: TileKind::File, target: r"C:\Windows\win.ini".into(), alias: "ini".into(), name: "win.ini".into() }),
+                StartPin::Tile(Tile { kind: TileKind::Web, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: String::new() }),
+                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.bilibili.com".into(), alias: "b站".into(), name: "Bilibili".into() }),
+            ]);
+            st.tile_sel = Some(1);
+            What::Start
+        }
+        "tiles-edit" => {
+            use smooth_core::config::{StartPin, Tile, TileKind};
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() })]);
+            st.tile_edit = Some(0);
+            st.drafts.insert(Field::TileAlias, TextBox::new("gh"));
+            st.field = Some(Field::TileAlias);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "no");
             What::Start
+        }
+        "search-tiles" => {
+            // A tile alias, a site, a conversion and the web row in one list.
+            use smooth_core::config::{StartPin, Tile, TileKind};
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: "Rust".into() })]);
+            st.drafts.insert(Field::Search, TextBox::new("@rs"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "@rs");
+            What::Start
+        }
+        "search-convert" => {
+            st.drafts.insert(Field::Search, TextBox::new("10 km to mi"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "10 km to mi");
+            What::Start
+        }
+        "search-sites" => {
+            st.drafts.insert(Field::Search, TextBox::new("gh"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "gh");
+            What::Start
+        }
+        "search-files" => {
+            st.drafts.insert(Field::Search, TextBox::new("+report"));
+            st.field = Some(Field::Search);
+            st.results = vec![
+                crate::search::file_hit(st, &os::files::Hit { name: "report-2026.docx".into(), path: r"C:\Users\me\Documents\report-2026.docx".into(), folder: false }),
+                crate::search::file_hit(st, &os::files::Hit { name: "reports".into(), path: r"C:\Users\me\Documents\reports".into(), folder: true }),
+            ];
+            What::Start
+        }
+        "search-suggest" => {
+            st.suggest = Some(("rust".into(), vec!["rust".into(), "rust book".into(), "rustdesk".into(), "rust game".into()]));
+            st.drafts.insert(Field::Search, TextBox::new(":rust"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, ":rust");
+            What::Start
+        }
+        "search-shell" => {
+            st.drafts.insert(Field::Search, TextBox::new("> Get-Date"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "> Get-Date");
+            What::Start
+        }
+        "menu-tile" => {
+            use smooth_core::config::{StartPin, Tile, TileKind};
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() })]);
+            What::Menu(Menu::Tile(0))
+        }
+        "plugin-quote" | "plugin-loading" | "plugin-failed" => {
+            use smooth_core::plug::{Item, Panel, Status, Tone};
+            let base = |status: Status| Panel { module: "saying".into(), title: tr("A quote").into(), tone: Tone::Warm, status, chips: vec![], items: vec![], note: "Enter copies the quote".into() };
+            st.module = Some(match name {
+                "plugin-loading" => Panel { status: Status::Loading, ..base(Status::Idle) },
+                "plugin-failed" => Panel { status: Status::Failed(tr("Could not connect").into()), ..base(Status::Idle) },
+                _ => Panel {
+                    items: vec![Item {
+                        title: "生活明朗，万物可爱。".into(), sub: "网络 · 佚名".into(), badge: String::new(), open: String::new(), copy: "生活明朗，万物可爱。".into()
+                    }],
+                    ..base(Status::Ready)
+                },
+            });
+            st.drafts.insert(Field::Module, TextBox::default());
+            st.field = Some(Field::Module);
+            What::Plugin
+        }
+        "plugin-chips" => {
+            // How a module with chips and rows will look; the quote module has none yet.
+            use smooth_core::plug::{Chip, Item, Panel, Status, Tone};
+            st.module = Some(Panel {
+                module: "saying".into(),
+                title: "Hot lists · Weibo".into(),
+                tone: Tone::Cool,
+                status: Status::Ready,
+                chips: vec![
+                    Chip { id: "weibo".into(), label: "Weibo".into(), active: true },
+                    Chip { id: "zhihu".into(), label: "Zhihu".into(), active: false },
+                    Chip { id: "bilibili".into(), label: "Bilibili".into(), active: false },
+                    Chip { id: "douyin".into(), label: "Douyin".into(), active: false },
+                ],
+                items: (1..=6)
+                    .map(|i| Item {
+                        title: format!("Something everybody is reading right now, number {i}"),
+                        sub: "12.3万".into(),
+                        badge: i.to_string(),
+                        open: format!("https://example.com/{i}"),
+                        copy: String::new(),
+                    })
+                    .collect(),
+                note: String::new(),
+            });
+            st.drafts.insert(Field::Module, TextBox::new("微博"));
+            st.field = Some(Field::Module);
+            st.module_sel = 1;
+            What::Plugin
+        }
+        "shell" | "shell-running" | "shell-failed" => {
+            let cmd = "Get-ChildItem -Name".to_string();
+            let state = match name {
+                "shell-running" => ShellState::Running,
+                "shell-failed" => ShellState::Failed("The command took too long and was stopped".into()),
+                _ => ShellState::Done("Desktop\nDocuments\nDownloads\nMusic\nPictures\nVideos\nwin.ini".into()),
+            };
+            st.shell = Some(ShellOut { cmd, token: 1, state });
+            What::Shell
         }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
