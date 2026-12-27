@@ -30,7 +30,9 @@ results when something is typed.
   ring, a clear button, and — when a sign picks a mode (`=`, `+`, `:`, `>`) — a small coloured pill inside the field
   saying which one (`Calculator`, `Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its
   kind (sky for sites, amber for conversions and sums, mint for files and to-dos, pink for the stash and suggestions,
-  violet for notifications), a chip naming the kind, and **the letters that matched lit up** in that colour.
+  violet for notifications), a chip naming the kind, **the letters that matched lit up** in that colour, and a drawer
+  whose resting pills take a quiet tonal container of that colour. With the **Monet** accent the kinds draw on the
+  wallpaper's six colour families instead of the fixed pastels (see *Appearance* below).
   **Switches sit inline in their rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark
   mode show a real switch at the right end of the row instead of a chip.
 - **The chosen row opens a drawer, in place** (Windows' inline previews and actions, without a side pane): under its
@@ -41,12 +43,12 @@ results when something is typed.
   through the list lets it breathe in and out. The slim footer says what Enter will do to the chosen row (Open, Copy,
   Paste, Turn off, Mark as done…).
 - **Before anything is typed** the panel is a trigger page in the manner of SuperDuperUltraLauncher's `?` page: a
-  **3 × 4 grid of tiles** (500 × 572 px, not a flat strip), one per thing search can do. All tiles share one calm
+  **3 × 4 grid of tiles** (500 × 492 px, not a flat strip), one per thing search can do. All tiles share one calm
   frosted material (no washes of colour, no gradients): a translucent card, a hairline, a rounded sign that carries
-  the colour, the name, a line about it and the keys that lead there in quiet caps. The chosen tile lifts a little,
-  brightens and wears the accent ring. **A tile never fills in a worked example**: the four sign tiles put their sign
-  alone into the box (`+`, `:`, `>`, `=`), the mode pill appears and the panel waits with a hint line for what goes
-  after it; the other tiles open the panel or action they stand for:
+  the colour, the name and the keys that lead there in quiet caps — no blurbs or slogans. The chosen tile lifts a
+  little, takes a breath of its own colour and wears the accent ring. **A tile never fills in a worked example**: the
+  four sign tiles put their sign alone into the box (`+`, `:`, `>`, `=`), the mode pill appears and the panel waits
+  with a single short line (`输入算式`, `输入文件名`…); the other tiles open the panel or action they stand for:
 
   | Tile | Keys | What it does |
   | --- | --- | --- |
@@ -158,7 +160,7 @@ Volume Information) and hidden/system files are left out. Whatever the settings 
 not installed, not running, too slow or refuses the query, the **Windows index is used instead**. Nothing is lost when
 Everything or Arke is closed.
 
-The switch is *Settings → Start and search → Find files with*, and in `config.toml`:
+The switch is *Settings → Start and search → File search* (文件搜索), and in `config.toml`:
 
 ```toml
 [search]
@@ -174,8 +176,8 @@ providers is hard-coded in the interface.
 ### Web engines of the user's own
 
 The web shortcuts that used to be compiled in (`yt`, `gh`, `wiki`, `maps`, `so`, `crates`) are **gone**. Additional
-search engines are data the user adds in *Settings → Start and search → Own search engines*: a keyword, an optional
-name, and an address format in which `{query}` (or `{q}` / `%s`) stands where the encoded words go. Typing
+search engines are data the user adds in *Settings → Start and search → Your search engines* (你的搜索引擎): a
+keyword, an optional name, and an address format in which `{query}` (or `{q}` / `%s`) stands where the encoded words go. Typing
 `<keyword> <words>` then offers a row that opens that address; keywords work in any script and ignore ASCII case.
 Nothing is built in; a fresh config has no engines.
 
@@ -214,7 +216,7 @@ no separate grid), and at most six rows plus the chosen one's drawer before the 
 tinted sign tile as Search, the title with the typed letters lit in the kind's colour, a line with when and what it is,
 and a kind chip (`Text`, `Web`, `Picture`, `Screenshot`, `File`, `Code`) with a pin when kept. The chosen row opens an
 inline drawer inside its card: a 34 px thumbnail for a picture and action pills (`Only copy`, `Open link` / `Draw on it` /
-`Show in folder`, `Keep`/`Unpin`, `Delete`); what does not fit goes behind `⋯` and into the same right-click
+`Show in folder`, `Keep`/`Unpin`, `Delete`) in the tonal colour of their kind; what does not fit goes behind `⋯` and into the same right-click
 `Menu::Stash`. The footer carries the keys (`Enter` Paste, `Ctrl+Enter` Only copy, `Ctrl+P` Keep/Unpin, `Del` Delete,
 `Esc` Close). Kept items still stand under *Kept*, the rest under *Recent*; the drawer pills, chips and title highlight
 share the Search panel's helpers (`views/search.rs`: `tint_color`, `soft`, `chip`, `title_matched`, `fit_pills`,
@@ -230,13 +232,24 @@ cycles the sorts, and hovering a row selects it as before.
   the Home header, calendar day labels, dates in search rows, the screen-time day and the `State::date_pattern` helper;
   empty keeps the old localized forms. `i18n::format_date` in `crates/core/src/i18n.rs`, clamped to 64 characters and
   stripped of control characters by `Config::repair`.
-- **Monet accent**: the accent swatches gain a sixth-colour gradient circle (`[look] accent = "monet"`). `color::monet` in
-  `crates/shapes/src/color.rs` sorts the wallpaper's pixels into the six 60° families of the hue wheel, averages each
-  family's colour (the six-colour palette), and blends the present families by a weighted circular mean of hue, saturation
-  and lightness into one readable, vivid accent; families the image lacks get quiet shades a sixth of the wheel away from
-  it, leaned towards the accent. A grey wallpaper has no palette and falls back to the plain automatic colour. The
-  wallpaper worker computes it beside the classic accent (`jobs::wallpaper`, `Msg::Wallpaper`) and `App::look` uses it
-  when `accent = "monet"`; the selected swatch shows the six palette colours as a horizontal gradient.
+- **Monet accent** (莫奈取色): the accent swatches gain a sixth-colour gradient circle (`[look] accent = "monet"`).
+  `color::monet` in `crates/shapes/src/color.rs` sorts the wallpaper's pixels into the six 60° families of the hue
+  wheel, averages each family's colour (the six-colour palette), and blends the present families by a weighted circular
+  mean of hue, saturation and lightness into one readable, vivid accent; families the image lacks get quiet shades a
+  sixth of the wheel away from it, leaned towards the accent. A grey wallpaper has no palette and falls back to the
+  plain automatic colour. The wallpaper worker computes it beside the classic accent (`jobs::wallpaper`,
+  `Msg::Wallpaper`) and `App::look` uses it when `accent = "monet"`; the selected swatch shows the six palette colours
+  as a horizontal gradient.
+  - **Controls by type and hierarchy**: `Palette::families` carries six tones (warm, lime, mint, cool, violet, pink).
+    Normally they are the familiar semantic pastels; with `accent = "monet"`, `Palette::with_families` replaces them
+    with the wallpaper's six families, each made readable on the theme (`readable_on`: lifted on dark glass, darkened
+    to 4.5:1 on light glass). `tint_color` maps every kind to its family, so the Search trigger tiles, row sign tiles,
+    chips, matched letters, mode pill and drawer pills — and the Clipboard rows that share those helpers — take
+    different families by kind. Quick settings (`views/quick.rs`) gives its wide tiles and shortcuts their kind's tone
+    when on (Wi-Fi cool, Bluetooth violet, Sound pink, Power warm, Focus mint…) with `ink_on` choosing the ink, while
+    the primary accent (`Palette.accent`) stays for selection, focus rings, sliders and switches. Hierarchy stays
+    legible: full tone for signs and matched letters, a soft tonal container for tiles and pills, the primary accent
+    for the focused pill and chosen card.
 - **Centred floating panels**: *Settings → Bar* now has **Keep floating panels centred** (`[bar] floating_center`,
   default off) which appears once *Floating panels* is on. It keeps Start, Home, Search, quick settings and the other
   floating panels over the middle of the bar (`layout::centered_popover`) instead of over the island that opened them,
@@ -334,7 +347,8 @@ accent=monet date=yyyy-MM-dd`, `--render settings-bar out.png floating`, `--rend
 
 ## Size, memory and processor
 
-Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +329 KiB for everything in this fork, no new dependencies).
+Release build: **4.43 MiB** (upstream v0.6.0: 3.95 MiB; +492.5 KiB for everything in this fork; no new crate in
+`Cargo.lock`, `smooth-platform` now uses the workspace's `serde` and `serde_json` for Arke and OpenCode).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

@@ -232,11 +232,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Date and time"));
             l.field(tr("Date format"), tr("Empty follows the language; tokens yyyy, MMM, dd, dddd"), Field::DateFormat, "yyyy-MM-dd");
             let pattern = st.draft(Field::DateFormat).trim();
-            let sample = if pattern.is_empty() {
-                smooth_core::i18n::capital(&smooth_core::i18n::long_date(st.today()))
-            } else {
-                smooth_core::i18n::format_date(st.today(), pattern)
-            };
+            let sample = if pattern.is_empty() { smooth_core::i18n::capital(&smooth_core::i18n::long_date(st.today())) } else { smooth_core::i18n::format_date(st.today(), pattern) };
             l.note(&format!("{}: {sample}", tr("Today")));
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -260,12 +256,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             if cfg.bar.floating_panels {
-                l.toggle(
-                    tr("Keep floating panels centred"),
-                    tr("Start, Home, search and the others open over the middle of the bar"),
-                    cfg.bar.floating_center,
-                    |c| c.bar.floating_center ^= true,
-                );
+                l.toggle(tr("Keep floating panels centred"), tr("Start, Home, search and the others open over the middle of the bar"), cfg.bar.floating_center, |c| c.bar.floating_center ^= true);
             }
             l.pick(
                 tr("Hide by itself"),
@@ -322,16 +313,17 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Files appear on their own while typing, and after “+” only files"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Find files"), "", cfg.search.files, |c| c.search.files ^= true);
             // File indexers are registered in `smooth_platform::indexer`; the ones that can be used here are listed.
+            // One plain line at most, only when there is something the user has to do or should know.
             let indexers = smooth_platform::indexer::all();
             let current = indexers.iter().find(|p| p.id() == cfg.search.indexer).copied();
             let sub = match current.map(|p| p.id()) {
-                Some("everything") if current.is_some_and(|p| p.available()) => tr("Searches the whole disk through Everything; needs Everything installed and running"),
-                Some("everything") => tr("Everything was not found on this computer; the Windows index is used instead"),
-                Some("arke") if current.is_some_and(|p| p.available()) => tr("Asks Arke through its integration API; needs Arke running with whole-computer search on"),
-                Some("arke") => tr("Arke was not found on this computer; the Windows index is used instead"),
-                _ => tr("Uses the index Windows already keeps"),
+                Some("everything") if current.is_some_and(|p| p.available()) => tr("Needs Everything running"),
+                Some("everything") => tr("Everything not found; using Windows Search"),
+                Some("arke") if current.is_some_and(|p| p.available()) => tr("Needs Arke running with full-disk search on"),
+                Some("arke") => tr("Arke not found; using Windows Search"),
+                _ => "",
             };
             let choices: Vec<(String, bool, Act)> = indexers
                 .iter()
@@ -340,25 +332,21 @@ fn rows(l: &mut List, p: Page) {
                     (p.name().to_string(), cfg.search.indexer == id, Act::Set(Rc::new(move |c: &mut Config| c.search.indexer = id.to_string()) as Change))
                 })
                 .collect();
-            l.choose(tr("Find files with"), sub, &choices);
-            l.toggle(tr("Web suggestions"), tr("After “:” Bing says what people type next"), cfg.search.suggest, |c| c.search.suggest ^= true);
-            l.section(tr("Own search engines"));
+            l.choose(tr("File search"), sub, &choices);
+            l.toggle(tr("Search suggestions"), "", cfg.search.suggest, |c| c.search.suggest ^= true);
+            l.section(tr("Your search engines"));
             for e in &cfg.search.engines {
                 let key = e.keyword.clone();
                 let title = if e.name.trim().is_empty() { e.keyword.clone() } else { format!("{} · {}", e.keyword, e.name.trim()) };
                 l.button(&title, &e.url, tr("Remove"), Act::Set(Rc::new(move |c: &mut Config| c.search.engines.retain(|x| x.keyword != key))));
             }
-            l.field(tr("Keyword"), tr("First word to type, e.g. gh"), Field::EngineKey, "gh");
-            l.field(tr("Name"), tr("Shown on the row; empty uses the keyword"), Field::EngineName, "GitHub");
-            l.field(tr("Address"), tr("Words go where {query} or %s stands"), Field::EngineUrl, "https://…?q={query}");
-            l.note(tr("Type the keyword, a space, then the words: “gh rust”. Fill keyword and address, then press Enter."));
+            l.field(tr("Keyword"), "", Field::EngineKey, "gh");
+            l.field(tr("Name (optional)"), "", Field::EngineName, "GitHub");
+            l.field(tr("Address"), tr("{query} stands for what you type"), Field::EngineUrl, "https://…?q={query}");
+            l.note(tr("Type the keyword, a space, then the words."));
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-            l.section(tr("Good to know"));
-            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer."));
-            l.note(tr("Signs: “+” finds files only, “:” asks the web, “>” runs a command in PowerShell, “@alias” opens a pinned tile."));
-            l.note(tr("Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate."));
+            l.toggle(tr("Show all apps"), "", cfg.search.all_apps, |c| c.search.all_apps ^= true);
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
@@ -547,7 +535,7 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic; Monet blends six colours"), 352.0) else { return };
+    let Some(q) = l.row(tr("Accent"), "", 352.0) else { return };
     let c = l.ui.c;
     let choices = ["", "windows", "monet", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();

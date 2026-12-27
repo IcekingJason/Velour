@@ -168,7 +168,7 @@ const NEW_TEXTS = [
   { en: 'Not found. Sign in to OpenCode Go to see its limits', zhCn: '未找到。登录 OpenCode Go 后即可查看额度', zhTw: '未找到。登入 OpenCode Go 後即可查看額度' },
   // Appearance: Monet accent from six colour families, custom date patterns, centred floating panels, new clipboard page.
   { en: 'Automatic; Monet blends six colours', zhCn: '自动跟随壁纸；莫奈混合六种主色', zhTw: '自動跟隨桌布；莫奈混合六種主色' },
-  { en: 'Monet', zhCn: '莫奈', zhTw: '莫奈' },
+  { en: 'Monet', zhCn: '莫奈取色', zhTw: '莫奈取色' },
   { en: 'Date format', zhCn: '日期格式', zhTw: '日期格式' },
   {
     en: 'Empty follows the language; tokens yyyy, MMM, dd, dddd',
@@ -181,6 +181,33 @@ const NEW_TEXTS = [
     zhCn: '开始菜单、主页、搜索等面板在任务栏正中上方打开',
     zhTw: '開始功能表、首頁、搜尋等面板在工作列正中央上方開啟',
   },
+  // Plain copy: file search, the search panel's one-line hints, and the user's own engines. One thought per line.
+  { en: 'Type a file name', zhCn: '输入文件名', zhTw: '輸入檔案名稱' },
+  { en: 'No files found', zhCn: '没有找到文件', zhTw: '沒有找到檔案' },
+  { en: 'Type what to search for', zhCn: '输入搜索内容', zhTw: '輸入搜尋內容' },
+  { en: 'Type a PowerShell command', zhCn: '输入 PowerShell 命令', zhTw: '輸入 PowerShell 命令' },
+  { en: 'Type a sum', zhCn: '输入算式', zhTw: '輸入算式' },
+  { en: 'File search', zhCn: '文件搜索', zhTw: '檔案搜尋' },
+  { en: 'Needs Everything running', zhCn: '需要开着 Everything', zhTw: '需要開著 Everything' },
+  { en: 'Everything not found; using Windows Search', zhCn: '没找到 Everything，改用 Windows 搜索', zhTw: '沒找到 Everything，改用 Windows 搜尋' },
+  {
+    en: 'Needs Arke running with full-disk search on',
+    zhCn: '需要开着 Arke 并开启全盘搜索',
+    zhTw: '需要開著 Arke 並開啟全盤搜尋',
+  },
+  { en: 'Arke not found; using Windows Search', zhCn: '没找到 Arke，改用 Windows 搜索', zhTw: '沒找到 Arke，改用 Windows 搜尋' },
+  { en: 'Search suggestions', zhCn: '搜索建议', zhTw: '搜尋建議' },
+  { en: 'Your search engines', zhCn: '你的搜索引擎', zhTw: '你的搜尋引擎' },
+  { en: 'Name (optional)', zhCn: '名称（可选）', zhTw: '名稱（可選）' },
+  { en: '{query} stands for what you type', zhCn: '用 {query} 代表搜索词', zhTw: '用 {query} 代表搜尋詞' },
+  { en: 'Type the keyword, a space, then the words.', zhCn: '输入关键词，空一格，再输入内容。', zhTw: '輸入關鍵字，空一格，再輸入內容。' },
+  {
+    en: 'Keyword must be one word without a leading sign',
+    zhCn: '关键词只能是一个词，开头不能是符号',
+    zhTw: '關鍵字只能是一個詞，開頭不能是符號',
+  },
+  { en: 'That keyword is already taken', zhCn: '这个关键词已经用过了', zhTw: '這個關鍵字已經用過了' },
+  { en: 'Address must start with http:// or https://', zhCn: '网址要以 http:// 或 https:// 开头', zhTw: '網址要以 http:// 或 https:// 開頭' },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

@@ -21,9 +21,12 @@ those who use Smooth: what they will notice, in plain words.
   field, sort chips, tinted row tiles with matched letters lit and kind chips, an inline drawer with action pills and
   a picture thumbnail for the chosen row, and a key-cap footer. The separate side preview and picture grid are gone,
   and every sort scrolls as one list.
-- *Settings → Appearance* gains a **Monet** accent (the sixth-colour gradient swatch): the wallpaper's six colour
-  families are blended into a soft accent, with the six colours shown in the swatch, and `[look] accent = "monet"`.
-  It sits next to Automatic, Windows and the fixed colours.
+- *Settings → Appearance* gains a **Monet** accent (莫奈取色, the sixth-colour gradient swatch): the wallpaper's six
+  colour families are blended into a soft accent, with the six colours shown in the swatch, and `[look] accent =
+  "monet"`. With it, control colours are varied by kind and hierarchy: search tiles, chips, matched letters, drawer
+  pills and the Clipboard rows take the wallpaper's six families, and Quick settings tiles carry their kind's tone
+  when on, while the primary accent stays for selection, focus rings, sliders and switches. It sits next to Automatic,
+  Windows and the fixed colours.
 - *Settings → Appearance → Date format* (`[look] date_format`) writes dates in a pattern the user chooses
   (`yyyy-MM-dd`, `ddd d MMM`, `dddd, MMMM d`…) in the bar, Home, calendar labels and search rows, with a live preview
   under the field; empty keeps the language's own form.
@@ -59,11 +62,11 @@ those who use Smooth: what they will notice, in plain words.
   actions behind a `⋯` button or right click. Switches for Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode sit
   inline at the end of their row.
 - Before anything is typed, Search is a **trigger page** (in the manner of SuperDuperUltraLauncher's): a 3 × 4 grid
-  of quiet frosted cards — Sites, Files, Convert, Web, PowerShell, Controls, To do, Clipboard, Notifications,
-  Calculator, Start, Quick settings — each with its sign, a line about it and the keys that lead there. One calm
-  material for every card, no colour washes or gradients: colour lives only in each card's rounded sign. Arrows move
-  the ring through the grid, Enter takes the chosen tile, a click takes any, and typing anywhere goes straight to the
-  results.
+  of quiet frosted cards — Files, Web, PowerShell, Calculator, To do, Clipboard, Notifications, Quick settings, Start,
+  Home, Focus, Settings — each with its name, its sign and the keys that lead there, and no blurbs or slogans. One
+  calm material for every card, no colour washes or gradients: colour lives in each card's rounded sign, and the
+  chosen card takes a breath of its own colour. Arrows move the ring through the grid, Enter takes the chosen tile, a
+  click takes any, and typing anywhere goes straight to the results.
 - **The chosen row opens a drawer in place**, like Windows' inline previews and actions: it grows under its words to
   show what can be done with it as pill buttons (Pin to Start, Only copy, Draw on it, Show in folder, Keep,
   Dismiss…) and, for a copied picture, its thumbnail. **The keyboard walks them**: → steps into the drawer, ← → move
@@ -71,8 +74,12 @@ those who use Smooth: what they will notice, in plain words.
   back to the row. Whatever does not fit stays behind `⋯` or a right click, whose first line is always what Enter
   does; the panel height breathes with the chosen row.
 - Trigger tiles no longer fill in worked examples: the four sign tiles put their sign alone into the box (`+`, `:`,
-  `>`, `=`) and the panel waits with a hint line for the words to come, while the other tiles are real entries — To
-  do, Clipboard, Notifications, Quick settings, Start, Home, Focus and Settings.
+  `>`, `=`) and the panel waits with one short line (`输入算式`, `输入文件名`…), while the other tiles are real entries —
+  To do, Clipboard, Notifications, Quick settings, Start, Home, Focus and Settings.
+- **Plainer words in Search and its settings**: the trigger tiles lost their blurbs, empty results are a single short
+  line, and *Settings → Start and search* says what to do instead of how it works — *File search* (with one-line
+  notes such as `需要开着 Arke 并开启全盘搜索`), *Search suggestions*, *Your search engines* with a keyword, an optional name
+  and an address; the three *Good to know* paragraphs and other explanatory sublines are gone.
 - Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.

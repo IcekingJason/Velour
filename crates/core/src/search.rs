@@ -146,7 +146,11 @@ impl WebEngine {
         while let Some(at) = rest.find(['{', '%']) {
             out.push_str(&rest[..at]);
             let tail = &rest[at..];
-            let token = ["{query}", "{q}"].into_iter().find(|t| tail.get(..t.len()).is_some_and(|s| s.eq_ignore_ascii_case(t))).map(str::len).or_else(|| tail.get(..2).filter(|s| s.eq_ignore_ascii_case("%s")).map(|_| 2));
+            let token = ["{query}", "{q}"]
+                .into_iter()
+                .find(|t| tail.get(..t.len()).is_some_and(|s| s.eq_ignore_ascii_case(t)))
+                .map(str::len)
+                .or_else(|| tail.get(..2).filter(|s| s.eq_ignore_ascii_case("%s")).map(|_| 2));
             match token {
                 Some(n) => {
                     out.push_str(&encoded);
@@ -282,10 +286,7 @@ mod tests {
         assert_eq!(engine("GH rust", &engines), Some(("GitHub".into(), "https://github.com/search?q=rust".into())));
         assert_eq!(engine("gha rust", &engines), None);
         // Keywords of any script, an empty name falls back to the keyword, and `%s` works like `{query}`.
-        assert_eq!(
-            engine("哔哩哔哩 原神 视频", &engines),
-            Some(("哔哩哔哩".into(), "https://search.bilibili.com/all?keyword=%E5%8E%9F%E7%A5%9E%20%E8%A7%86%E9%A2%91".into()))
-        );
+        assert_eq!(engine("哔哩哔哩 原神 视频", &engines), Some(("哔哩哔哩".into(), "https://search.bilibili.com/all?keyword=%E5%8E%9F%E7%A5%9E%20%E8%A7%86%E9%A2%91".into())));
         // `{q}`, any case, several places, or no place at all (the words are added at the end).
         let odd = WebEngine::build("x", "X", "https://example.com/{Q}/{query}?q=%s").unwrap();
         assert_eq!(odd.link("a b"), Some("https://example.com/a%20b/a%20b?q=a%20b".into()));

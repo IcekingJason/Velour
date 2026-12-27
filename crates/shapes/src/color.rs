@@ -185,6 +185,15 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// The ink that reads best on `bg`: near-black or white, whichever stands out more.
+pub fn ink_on(bg: Color) -> Color {
+    if bg.contrast(rgb(0x101014)) >= bg.contrast(Color::WHITE) {
+        rgb(0x101014)
+    } else {
+        Color::WHITE
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -201,7 +210,11 @@ pub struct Palette {
     pub glow: Color,
     pub line: Color,
     pub accent: Color,
+    /// The ink to put on `accent`.
     pub on_accent: Color,
+    /// Six tones for controls by kind: warm, lime, mint, cool, violet and pink. They start as quiet pastels and,
+    /// when the Monet accent is chosen, become the wallpaper's six families, each made readable on this theme.
+    pub families: [Color; 6],
     /// Glass tint, top and bottom.
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
@@ -216,7 +229,7 @@ impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
-        let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        let on_accent = ink_on(accent);
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
             let deep = Color::from_hsl(h, 0.20, 0.055);
@@ -233,6 +246,7 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
+                families: [rgb(0xffd27a), rgb(0xd7e484), rgb(0x86e3b9), rgb(0x8cc8ff), rgb(0xc7b3ff), rgb(0xff9dc0)],
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
                 rim: Color::WHITE.alpha(0.16),
@@ -261,6 +275,7 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
+                families: [rgb(0xb45309), rgb(0x5c7a16), rgb(0x0b7f57), rgb(0x1a64c9), rgb(0x6737d6), rgb(0xc2185b)],
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
@@ -269,6 +284,27 @@ impl Palette {
                 bad: rgb(0xdc2626),
             }
         }
+    }
+
+    /// A colour made fit to be read on this theme: light enough for dark glass, dark enough on white glass.
+    pub fn readable_on(&self, c: Color) -> Color {
+        if self.dark {
+            return readable(c);
+        }
+        let mut out = c;
+        for _ in 0..32 {
+            if out.contrast(Color::WHITE) >= 4.5 {
+                break;
+            }
+            out = out.mix(Color::BLACK, 0.06);
+        }
+        out
+    }
+
+    /// Replaces the six tones by the wallpaper's Monet palette, each made readable on this theme.
+    pub fn with_families(mut self, families: [Color; 6]) -> Self {
+        self.families = std::array::from_fn(|i| self.readable_on(families[i]));
+        self
     }
 }
 
@@ -325,6 +361,33 @@ mod tests {
         assert!(p.accent.contrast(Color::WHITE) >= 4.5);
         p = Palette::new(true, both.accent, 0.7);
         assert!(p.on_accent.contrast(p.accent) > 3.0);
+    }
+    #[test]
+    fn monet_families_colour_controls_and_stay_readable_on_both_themes() {
+        let img = |hex: u32, n: usize| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255].repeat(n);
+        let mut px = img(0xd05070, 400);
+        px.extend(img(0x3060c0, 300));
+        px.extend(img(0x2f8f4e, 300));
+        let m = monet(&px).unwrap();
+        for dark in [true, false] {
+            let plain = Palette::new(dark, m.accent, 0.7);
+            // Without Monet the six tones are the familiar semantic pastels (warm, mint, cool, violet, pink).
+            assert_eq!(plain.families[0].hex(), if dark { "#ffd27a" } else { "#b45309" });
+            assert_eq!(plain.families[3].hex(), if dark { "#8cc8ff" } else { "#1a64c9" });
+            let p = Palette::new(dark, m.accent, 0.7).with_families(m.palette);
+            assert_eq!(p.families.len(), 6);
+            // The tones differ from one kind to the next, and every one reads on the theme it is drawn on.
+            assert_ne!(p.families[0].hex(), p.families[3].hex());
+            assert_ne!(p.families[2].hex(), p.families[5].hex());
+            for col in p.families {
+                if dark {
+                    assert!(col.contrast(rgb(0x131318)) >= 5.0, "{col:?}");
+                } else {
+                    assert!(col.contrast(Color::WHITE) >= 4.5, "{col:?}");
+                }
+            }
+            assert!(ink_on(p.families[0]).contrast(p.families[0]) > 4.0);
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

@@ -7,8 +7,8 @@ are measured, and what the fork measured on the development machine on 2026-12-2
 
 | What | Budget | Fork, measured | Upstream v0.6.0, same machine |
 | --- | --- | --- | --- |
-| Program file, release build | **≤ 4.5 MiB** | **4.27 MiB** (4,482,560 bytes) | 3.95 MiB (4,145,664 bytes) |
-| Private memory, idle, one screen, fresh settings | **≤ 36 MiB** | **29.7–32.8 MiB** (median per run) | 29.5–31.9 MiB |
+| Program file, release build | **≤ 4.5 MiB** | **4.43 MiB** (4,649,984 bytes) | 3.95 MiB (4,145,664 bytes) |
+| Private memory, idle, one screen, fresh settings | **≤ 36 MiB** | **29.7–33.6 MiB** (median per run) | 29.5–31.9 MiB |
 | Processor, idle | **≤ 3.5 %** of one core | **1.7–2.8 %** | 2.0–2.5 % |
 | Guard process | under 1 MiB | unchanged from upstream | under 1 MiB |
 
@@ -39,31 +39,35 @@ program for a moment; the median and the 12 s total keep one such second from de
 
 ## Where the size went
 
-No dependency was added: `Cargo.toml`, `Cargo.lock` and the crate manifests of `core`, `platform` and `shell` are
-byte-for-byte the upstream ones. The release binary grew by **329 KiB (+8.1 %)** against the upstream v0.6.0 release:
-249 KiB for the first batch, 5 KiB for the Search panel and its island, 71 KiB for the polished panel and the kept
-things it searches, 14 KiB for the compact single-column layout and trigger page, −17 KiB after dropping the built-in
-quote module and adding the `=` calculator, and 7 KiB for walking the drawer with the arrows and the sign-only tiles:
+No new crate entered `Cargo.lock`; the workspace's existing `serde` and `serde_json` were added to `smooth-platform`
+for Arke's JSON protocol and OpenCode's saved credentials. The release binary grew by **492.5 KiB (+12.2 %)** against
+the upstream v0.6.0 release: 329 KiB for the first search, tiles and plug-in work; **+149 KiB** for the second batch —
+Monet extraction and its accent, registered file indexers (Windows, Everything, Arke), user-defined web engines, the
+rebuilt Clipboard panel, custom date formats, centred floating panels and OpenCode Go limits; and **+15 KiB** for the
+plain-copy pass and the Monet-family control tones:
 
 | Piece | Roughly |
 | --- | --- |
-| Sites shelf, unit tables, plug-in model, page/Bing parsers (`core`) | tables and small pure functions |
-| Everything (DLL + `es.exe`), PowerShell runner, uAPI client, HTTP with headers (`platform`) | ~15 KiB |
-| Tiles grid, Search panel (look, kept things, controls, trigger page, expanding row, pill focus) and its island, plugin panel, PowerShell panel, plumbing (`shell`) | ~140 KiB |
-| 74 new interface texts in 15 language catalogues (embedded in the binary) | ~195 KiB |
+| Sites shelf, unit tables, plug-in model, page/Bing parsers, date patterns, OpenCode usage (`core`) | tables and small pure functions |
+| Everything (DLL + `es.exe`), Arke `--api` client, Windows index streaming, PowerShell runner, uAPI client, OpenCode credentials, HTTP with headers (`platform`) | ~45 KiB |
+| Tiles grid, Search panel (trigger grid, row drawer, pill focus, tones), Clipboard panel, your-engines settings, Quick settings tones, plugin panel, PowerShell panel, plumbing (`shell`) | ~195 KiB |
+| 92 new interface texts in 15 language catalogues (embedded in the binary) | ~240 KiB |
 | Compiler/linker layout changes | the rest |
 
 The 15 other languages carry the English words as placeholders for the new texts; translating them costs nothing on
-disk (the same lines, different bytes). `target\fast\smooth.exe` (5.97 MiB) is for development only and is not shipped.
+disk (the same lines, different bytes). `target\fast\smooth.exe` is for development only and is not shipped.
 
 ## What is not spent at idle
 
-Nothing in the fork runs while nobody types:
+Almost nothing in the fork runs while nobody types:
 
-- Everything is asked only from the file-search job, which is scheduled 260 ms after a change in the search field;
+- The chosen file indexer (Windows by default, Everything or Arke) is asked only from the file-search job, which is
+  scheduled 260 ms after a change in the search field;
 - Bing suggestions, page previews, PowerShell and plug-in fetches start only from the search field or a module panel;
-- the tiles grid reuses the existing Start panel and the same paint pass; the added state (tiles, one optional panel
-  struct, the suggestion cache) is a few kilobytes.
+- OpenCode Go limits are asked only on the existing AI-limits refresh (one request per account, credentials opened
+  read-only, the key never written);
+- the tiles grid reuses the existing Start panel and the same paint pass; the added state (Monet's six colours, tile
+  selection, one optional panel struct, the suggestion cache) is a few kilobytes.
 
 That is why the fork and the upstream binary measure the same at rest. Peak numbers when panels open (Start with the
 app list, a module panel, a long PowerShell output) are higher; the upstream README's "36 MB after Start has shown its

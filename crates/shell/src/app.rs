@@ -1262,10 +1262,8 @@ impl App {
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
                 // A grey wallpaper has no colours of its own: Monet falls back to the automatic colour and a quiet
                 // six-colour ring around its hue, so an older wallpaper's palette never lingers.
-                let (monet, palette) = monet.map_or_else(
-                    || (accent, std::array::from_fn(|i| smooth_core::color::readable(Color::from_hsl(accent.hsl().0 + i as f32 * 60.0 + 30.0, 0.32, 0.66)))),
-                    |m| (m.accent, m.palette),
-                );
+                let (monet, palette) = monet
+                    .map_or_else(|| (accent, std::array::from_fn(|i| smooth_core::color::readable(Color::from_hsl(accent.hsl().0 + i as f32 * 60.0 + 30.0, 0.32, 0.66)))), |m| (m.accent, m.palette));
                 let glass = !self.walls.is_empty();
                 if accent != st.accent || monet != st.monet || palette != st.monet_palette || glass {
                     st.accent = accent;
@@ -1315,7 +1313,9 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let pal = Palette::new(dark, accent, cfg.look.tint);
+        // Monet: the wallpaper's six colour families colour the controls by kind, readable on this theme.
+        self.st.pal = if cfg.look.accent == "monet" { pal.with_families(self.st.monet_palette) } else { pal };
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {

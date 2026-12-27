@@ -81,15 +81,8 @@ fn request(query: &str, max: usize) -> String {
 /// answer in time, or refused (error reply, bad output).
 fn ask(query: &str, max: usize) -> Result<Vec<Hit>, ()> {
     let exe = exe().ok_or(())?;
-    let mut child = Command::new(exe)
-        .arg("--api")
-        .arg(OsStr::new("-"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .map_err(|_| ())?;
+    let mut child =
+        Command::new(exe).arg("--api").arg(OsStr::new("-")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(|_| ())?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(request(query, max).as_bytes());
         // Dropping it closes the pipe, so Arke sees the end of the request.
@@ -195,22 +188,13 @@ mod tests {
         let text = r#"{"v":1,"hits":[{"path":"C:\\docs\\report.pdf","is_dir":false,"size":12},{"path":"C:\\Windows\\win.ini","is_dir":false,"size":1},{"path":"C:\\Users\\me\\AppData\\x.txt","is_dir":false,"size":1},{"path":"C:\\docs\\reports","is_dir":true,"size":null}],"more":false,"total":4}"#;
         assert_eq!(
             parse(text, 8).unwrap(),
-            vec![
-                Hit { name: "report.pdf".into(), path: r"C:\docs\report.pdf".into(), folder: false },
-                Hit { name: "reports".into(), path: r"C:\docs\reports".into(), folder: true },
-            ]
+            vec![Hit { name: "report.pdf".into(), path: r"C:\docs\report.pdf".into(), folder: false }, Hit { name: "reports".into(), path: r"C:\docs\reports".into(), folder: true },]
         );
         assert_eq!(parse(text, 1).unwrap().len(), 1, "never more than asked for");
         // An answer with nothing is still an answer.
         assert_eq!(parse(r#"{"v":1,"hits":[],"more":false,"total":0}"#, 8).unwrap(), vec![]);
         // Error replies of every kind fall back to the Windows index, and so does anything else unexpected.
-        for bad in [
-            r#"{"v":1,"error":{"code":"unavailable","message":"Arke is not running"}}"#,
-            r#"{"v":1,"error":{"code":"bad_request","message":"no"}}"#,
-            "",
-            "not json",
-            r#"{"v":2,"hits":[]}"#,
-        ] {
+        for bad in [r#"{"v":1,"error":{"code":"unavailable","message":"Arke is not running"}}"#, r#"{"v":1,"error":{"code":"bad_request","message":"no"}}"#, "", "not json", r#"{"v":2,"hits":[]}"#] {
             assert!(parse(bad, 8).is_err(), "{bad}");
         }
     }

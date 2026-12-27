@@ -743,7 +743,7 @@ impl App {
                 match smooth_core::search::WebEngine::build(&key, &name, &url) {
                     Ok(engine) => {
                         if self.st.cfg.search.engines.iter().any(|e| e.keyword.to_lowercase() == engine.keyword.to_lowercase()) {
-                            self.say(tr("That keyword is already in use"), &engine.keyword);
+                            self.say(tr("That keyword is already taken"), &engine.keyword);
                         } else {
                             for f in [Field::EngineKey, Field::EngineName, Field::EngineUrl] {
                                 self.st.drafts.insert(f, TextBox::default());
@@ -753,8 +753,8 @@ impl App {
                             self.dirty |= topic::EDIT | topic::VIEW;
                         }
                     }
-                    Err(smooth_core::search::EngineError::Keyword) => self.say(tr("The keyword must be one word and cannot start with a sign like + or :"), &key),
-                    Err(smooth_core::search::EngineError::Address) => self.say(tr("The address must start with http:// or https://"), &url),
+                    Err(smooth_core::search::EngineError::Keyword) => self.say(tr("Keyword must be one word without a leading sign"), &key),
+                    Err(smooth_core::search::EngineError::Address) => self.say(tr("Address must start with http:// or https://"), &url),
                 }
             }
         }

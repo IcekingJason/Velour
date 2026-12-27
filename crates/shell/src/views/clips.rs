@@ -158,13 +158,7 @@ fn footer(ui: &mut Ui, mut foot: Rect) {
         Some(i) if i.pinned => tr("Unpin"),
         _ => tr("Keep"),
     };
-    let keys: [(&str, &str); 5] = [
-        ("Enter", tr("Paste")),
-        ("Ctrl+Enter", tr("Only copy")),
-        ("Ctrl+P", keep),
-        ("Del", tr("Delete")),
-        ("Esc", tr("Close")),
-    ];
+    let keys: [(&str, &str); 5] = [("Enter", tr("Paste")), ("Ctrl+Enter", tr("Only copy")), ("Ctrl+P", keep), ("Del", tr("Delete")), ("Esc", tr("Close"))];
     for (key, what) in keys {
         let kw = ui.p.measure(key, 10.0, 600) + 12.0;
         if foot.w < kw + 26.0 {
@@ -293,7 +287,7 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, selected: bool, query: &str) {
             ui.p.stroke(fr, 8.0, 1.0, c.line);
             d.cut_left(44.0);
         }
-        super::search::draw_pills(ui, &actions, &pills, d, None);
+        super::search::draw_pills(ui, &actions, &pills, d, None, tint);
     }
 }
 
@@ -463,11 +457,7 @@ mod tests {
     /// Puts these items straight into the stash, newest first; `push` would fold equal kinds together.
     fn fill(st: &mut State, kinds: Vec<StashKind>) {
         let n = kinds.len() as i64;
-        st.stash.items = kinds
-            .into_iter()
-            .enumerate()
-            .map(|(i, kind)| StashItem { id: i as u64 + 1, at: 1_700_000_000 + (n - i as i64) * 60, pinned: false, kind, picture: None })
-            .collect();
+        st.stash.items = kinds.into_iter().enumerate().map(|(i, kind)| StashItem { id: i as u64 + 1, at: 1_700_000_000 + (n - i as i64) * 60, pinned: false, kind, picture: None }).collect();
         st.clips = st.stash.find("", Sort::All);
         st.selected = st.newest();
     }
@@ -486,10 +476,7 @@ mod tests {
         let (_, one) = size(&st, ctx(1920.0, 1080.0));
         assert_eq!(body_height(&st), ROW + DRAWER);
         assert!(one > h0 && one < 300.0);
-        fill(
-            &mut st,
-            (0..12).map(|i| if i == 0 { StashKind::Text(format!("https://example.com/{i}")) } else { StashKind::Text(format!("note number {i}")) }).collect(),
-        );
+        fill(&mut st, (0..12).map(|i| if i == 0 { StashKind::Text(format!("https://example.com/{i}")) } else { StashKind::Text(format!("note number {i}")) }).collect());
         assert_eq!(st.clips.len(), 12);
         let (_, many) = size(&st, ctx(1920.0, 1080.0));
         // Twelve rows and a drawer are more than fits at once: the body scrolls and the panel stops growing at six rows.

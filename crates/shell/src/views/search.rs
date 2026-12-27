@@ -3,15 +3,14 @@
 //! the ⋯ button or a right click away.
 //!
 //! Before anything is typed it is a grid of tiles, in the manner of SuperDuperUltraLauncher's trigger page: one tile
-//! per thing search can do (sites, files, conversion, web, PowerShell, controls, and the panels of the app), each in
-//! its colour with its name, a line about it and the keys that lead there. Arrows move through them, Enter takes one.
+//! per thing search can do, each with its name, the keys that lead there and its sign in its own colour. Arrows move
+//! through them, Enter takes one.
 //!
 //! `crate::search` decides what goes in the list; this file only paints it: every kind has a colour, the letters that
 //! matched are lit, and the footer says what Enter will do to the chosen row.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{Color, Palette};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -23,7 +22,7 @@ const ROW: f32 = 46.0;
 const FOOT: f32 = 22.0;
 /// The tile grid before anything is typed: three columns of four.
 pub const TILE_COLS: usize = 3;
-const TILE_H: f32 = 116.0;
+const TILE_H: f32 = 96.0;
 const TILE_GAP: f32 = 8.0;
 const EMPTY_H: f32 = 4.0 * TILE_H + 3.0 * TILE_GAP;
 /// How much taller the chosen row grows when it has more to offer: a preview and its actions, inline.
@@ -78,17 +77,18 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (w, PAD + FIELD_H + 10.0 + rows * ROW + drawer(st) + 8.0 + FOOT + PAD)
 }
 
-/// The colour of a kind on this theme: soft pastels on dark glass, deeper shades on white glass.
+/// The colour of a kind on this theme. The kinds draw on the theme's six tones: quiet semantic pastels normally,
+/// or the wallpaper's Monet families when that accent is chosen, so different kinds and the primary accent that
+/// leads them stay distinct. The tones are already made readable on this theme.
 pub(crate) fn tint_color(c: &Palette, t: Tint) -> Color {
-    let pick = |dark: u32, light: u32| if c.dark { rgb(dark) } else { rgb(light) };
     match t {
         Tint::Accent => c.accent,
         Tint::Neutral => c.dim,
-        Tint::Cool => pick(0x8cc8ff, 0x1a64c9),
-        Tint::Warm => pick(0xffd27a, 0xb45309),
-        Tint::Pink => pick(0xff9dc0, 0xc2185b),
-        Tint::Mint => pick(0x86e3b9, 0x0b7f57),
-        Tint::Violet => pick(0xc7b3ff, 0x6737d6),
+        Tint::Warm => c.families[0],
+        Tint::Mint => c.families[2],
+        Tint::Cool => c.families[3],
+        Tint::Violet => c.families[4],
+        Tint::Pink => c.families[5],
     }
 }
 
@@ -160,10 +160,9 @@ fn search_field(ui: &mut Ui, r: Rect) {
 pub struct Feature {
     pub glyph: char,
     pub tint: Tint,
-    /// English key of its name and of the line about it.
+    /// English key of its name.
     pub name: &'static str,
-    pub desc: &'static str,
-    /// Keys or words that lead there, shown as small key caps under the line.
+    /// Keys or words that lead there, shown as small key caps.
     pub keys: &'static [&'static str],
     pub act: Act,
 }
@@ -180,28 +179,29 @@ impl Feature {
 }
 
 /// The twelve tiles of the empty Search panel, row by row. A tile never fills in a worked example: the four sign
-/// tiles put their sign alone into the box (`+`, `:`, `>`, `=`) and leave the words to the user, so nothing is a
-/// template to puzzle over; the others go straight to the panel or action they stand for.
+/// tiles put their sign alone into the box (`+`, `:`, `>`, `=`) and leave the words to the user; the others go
+/// straight to the panel or action they stand for. Only a name, a sign and the keys that lead there: no blurbs.
 pub fn features() -> Vec<Feature> {
     vec![
-        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", desc: "Windows index, Everything or Arke", keys: &["+"], act: Act::SearchExample("+".into()) },
-        Feature { glyph: g::GLOBE, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":".into()) },
-        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample(">".into()) },
-        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", desc: "=2+2*3, sqrt(16)", keys: &["="], act: Act::SearchExample("=".into()) },
-        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", desc: "Open to-do list", keys: &[], act: Act::OpenHome(Tab::Todo) },
-        Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", desc: "What you copied", keys: &["Win+V"], act: Act::Open(What::Clips) },
-        Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", desc: "What you missed", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
-        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Quick settings", desc: "Wi-Fi, sound & more", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
-        Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", desc: "Pinned apps, recents", keys: &["Win"], act: Act::Open(What::Start) },
-        Feature { glyph: g::HOME, tint: Tint::Accent, name: "Home", desc: "Music, timer, calendar", keys: &[], act: Act::Open(What::Home) },
-        Feature { glyph: g::FOCUS, tint: Tint::Accent, name: "Focus", desc: "Start a focus session", keys: &[], act: Act::Focus },
-        Feature { glyph: g::SETTINGS, tint: Tint::Neutral, name: "Settings", desc: "Smooth's settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
+        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", keys: &["+"], act: Act::SearchExample("+".into()) },
+        Feature { glyph: g::GLOBE, tint: Tint::Pink, name: "Web", keys: &[":"], act: Act::SearchExample(":".into()) },
+        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", keys: &[">"], act: Act::SearchExample(">".into()) },
+        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", keys: &["="], act: Act::SearchExample("=".into()) },
+        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", keys: &[], act: Act::OpenHome(Tab::Todo) },
+        Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", keys: &["Win+V"], act: Act::Open(What::Clips) },
+        Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
+        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Quick settings", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
+        Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", keys: &["Win"], act: Act::Open(What::Start) },
+        Feature { glyph: g::HOME, tint: Tint::Mint, name: "Home", keys: &[], act: Act::Open(What::Home) },
+        Feature { glyph: g::FOCUS, tint: Tint::Violet, name: "Focus", keys: &[], act: Act::Focus },
+        Feature { glyph: g::SETTINGS, tint: Tint::Neutral, name: "Settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
     ]
 }
 
 /// Nothing typed yet: the trigger page. Three by four quiet, frosted cards — one calm material for all of them, no
-/// washes of colour. Colour lives only in each card's sign, the way an app icon carries it on a home screen. The
-/// chosen card lifts a little and wears the ring (arrows move it, Enter takes it, a click takes any).
+/// washes of colour. Colour lives in each card's sign, the way an app icon carries it on a home screen. The chosen
+/// card lifts a little, takes a breath of its own colour and wears the ring (arrows move it, Enter takes it, a
+/// click takes any).
 fn tiles(ui: &mut Ui, a: Rect) {
     let c = ui.c;
     let list = features();
@@ -212,25 +212,21 @@ fn tiles(ui: &mut Ui, a: Rect) {
         let col = tint_color(&c, f.tint);
         let chosen = i == sel;
         ui.p.fill(r, 14.0, if chosen { c.raised } else { c.card });
+        if chosen {
+            ui.p.fill(r, 14.0, soft(&c, col, 0.10));
+        }
         ui.p.stroke(r, 14.0, 1.0, if chosen { c.accent.alpha(if c.dark { 0.5 } else { 0.65 }) } else { c.line });
         if chosen {
             ui.out.ring = Some((r, 14.0));
         }
-        let (name, desc) = (tr(f.name), tr(f.desc));
-        ui.spot(r, &format!("{name}: {desc}"), 14.0, f.act.clone());
+        let name = tr(f.name);
+        ui.spot(r, name, 14.0, f.act.clone());
         // The sign wears the colour.
-        let ic = rect(r.cx() - 18.0, r.y + 10.0, 36.0, 36.0);
+        let ic = rect(r.cx() - 18.0, r.y + 9.0, 36.0, 36.0);
         ui.p.fill(ic, 10.5, soft(&c, col, 0.20));
         ui.p.icon(f.glyph, ic, 17.0, col);
         ui.center(name, rect(r.x + 5.0, r.y + 49.0, r.w - 10.0, 17.0), 12.5, 600, c.text);
-        // A line or two about it, centred.
-        let dw = r.w - 14.0;
-        let dx = rect(r.x + 7.0, r.y + 66.0, dw, 24.0);
-        let dh = ui.p.shared().measure(desc, 10.0, 400, Some(dw)).1.min(24.0) + 1.0;
-        ui.p.clip(dx);
-        ui.p.text(desc, rect(dx.x, dx.y, dw, dh), TextStyle { size: 10.0, weight: 400, align: Align::Center, color: c.dim, wrap: true });
-        ui.p.unclip();
-        // The keys that lead there, as quiet caps under the line.
+        // The keys that lead there, as quiet caps under the name.
         if !f.keys.is_empty() {
             let kh = 16.0;
             let gap = 4.0;
@@ -252,16 +248,17 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let foot = a.cut_bottom(FOOT);
     a.cut_bottom(8.0);
     if st.results.is_empty() {
-        // A bare sign has picked its mode and waits for the words that go after it; anything else simply found nothing.
-        let (title, sub) = match mode(st) {
-            Mode::Files if smooth_core::search::file_only(st.draft(Field::Search)).is_some_and(|r| r.is_empty()) => (tr("Type a file name after +"), String::new()),
-            Mode::Files => (tr("No files yet"), smooth_core::search::file_only(st.draft(Field::Search)).unwrap_or("").to_string()),
-            Mode::Web => (tr("Type after : to search the web"), st.draft(Field::Search).to_string()),
-            Mode::Shell => (tr("Type a command to run in PowerShell"), String::new()),
-            Mode::Calculator => (tr("Type a sum: 2+2*3, sqrt(16)"), String::new()),
-            Mode::Normal => (tr("Nothing found"), st.draft(Field::Search).to_string()),
+        // A bare sign has picked its mode and waits for the words that go after it; anything else simply found
+        // nothing. The mode pill and the box already say which sign and what was typed: one short line is enough.
+        let title = match mode(st) {
+            Mode::Files if smooth_core::search::file_only(st.draft(Field::Search)).is_some_and(|r| r.is_empty()) => tr("Type a file name"),
+            Mode::Files => tr("No files found"),
+            Mode::Web => tr("Type what to search for"),
+            Mode::Shell => tr("Type a PowerShell command"),
+            Mode::Calculator => tr("Type a sum"),
+            Mode::Normal => tr("Nothing found"),
         };
-        ui.empty(a, g::SEARCH, title, &sub);
+        ui.empty(a, g::SEARCH, title, "");
         footer(ui, foot, None);
         return;
     }
@@ -463,32 +460,33 @@ pub(crate) fn fit_pills(sh: &smooth_compose::painter::Shared, actions: &[(char, 
 fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
     fit_pills(sh, &h.more, thumb_of(h))
 }
-/// The pills of a drawer, from `d.x` rightwards, centred on its height. `focused` lights the one the arrows are on.
-pub(crate) fn draw_pills(ui: &mut Ui, actions: &[(char, &'static str, Act)], pills: &[f32], d: Rect, focused: Option<usize>) {
+/// The pills of a drawer, from `d.x` rightwards, centred on its height. A resting pill wears a quiet tonal container
+/// in the colour of its row's kind; the one the arrows are on lights in the primary accent; a destructive one is red.
+pub(crate) fn draw_pills(ui: &mut Ui, actions: &[(char, &'static str, Act)], pills: &[f32], d: Rect, focused: Option<usize>, tint: Tint) {
     let c = ui.c;
+    let tone = tint_color(&c, tint);
     let mut x = d.x;
     for (k, ((gl, l, act), w)) in actions.iter().zip(pills).enumerate() {
         let pr = rect(x, d.cy() - 13.0, *w, 26.0);
         let bad = *gl == g::DELETE;
         let on = focused == Some(k);
-        if on {
-            ui.p.fill(pr, 13.0, soft(&c, c.accent, 0.30));
-            ui.p.stroke(pr, 13.0, 1.4, c.accent);
+        let ink = if bad {
+            c.bad
+        } else if on {
+            c.accent
         } else {
-            ui.p.fill(pr, 13.0, c.track);
-        }
-        ui.p.icon(
-            *gl,
-            rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0),
-            11.0,
-            if bad {
-                c.bad
-            } else if on {
-                c.accent
-            } else {
-                c.dim
-            },
-        );
+            tone
+        };
+        let (fill, edge) = if bad {
+            (soft(&c, c.bad, if on { 0.26 } else { 0.13 }), c.bad)
+        } else if on {
+            (soft(&c, c.accent, 0.30), c.accent)
+        } else {
+            (soft(&c, tone, 0.15), soft(&c, tone, 0.26))
+        };
+        ui.p.fill(pr, 13.0, fill);
+        ui.p.stroke(pr, 13.0, if on { 1.4 } else { 1.0 }, edge);
+        ui.p.icon(*gl, rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0), 11.0, ink);
         ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, if on { 600 } else { 500 }, if bad { c.bad } else { c.text });
         ui.spot(pr, l, 13.0, act.clone());
         x += *w + PILL_GAP;
@@ -579,7 +577,7 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
             d.cut_left(44.0);
         }
         let focused = selected.then_some(ui.st.hit_action).flatten();
-        draw_pills(ui, &h.more, &pills, d, focused);
+        draw_pills(ui, &h.more, &pills, d, focused, h.tint);
     }
 }
 
@@ -664,8 +662,8 @@ mod tests {
         assert!(matches!(f[9].act, Act::Open(What::Home)));
         assert!(matches!(f[10].act, Act::Focus));
         assert!(matches!(f[11].act, Act::Open(What::Settings(Page::General))));
-        // Every tile says what it is in words, and the ones led to by keys show them.
-        assert!(f.iter().all(|x| smooth_core::i18n::known(x.name) && smooth_core::i18n::known(x.desc)));
+        // Every tile says what it is in one word, and the ones led to by keys show them.
+        assert!(f.iter().all(|x| smooth_core::i18n::known(x.name)));
         assert!(f.iter().any(|x| x.keys.is_empty()) && f.iter().any(|x| x.keys.contains(&"Win+V")));
     }
 

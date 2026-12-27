@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // Views made with a setting tried out: `accent=monet`, `date=yyyy-MM-dd`.
         if val("accent") == Some("monet") {
             st.cfg.look.accent = "monet".into();
-            st.pal = Palette::new(st.pal.dark, st.monet, st.cfg.look.tint);
+            st.pal = Palette::new(st.pal.dark, st.monet, st.cfg.look.tint).with_families(st.monet_palette);
         }
         if let Some(fmt) = val("date") {
             st.cfg.look.date_format = fmt.into();
@@ -211,12 +211,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Search
         }
         "search-pills" => {
-            // The arrows inside the drawer: the first pill of the chosen row is focused.
+            // The arrows inside the drawer: the first row that has actions is chosen and its first pill is focused.
             copy(st);
             st.drafts.insert(Field::Search, TextBox::new("picture"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "picture");
-            st.hit_action = Some(0);
+            if let Some(i) = st.results.iter().position(|h| !h.more.is_empty()) {
+                st.selected = i;
+                st.hit_action = Some(0);
+            }
             What::Search
         }
         "search-picture" => {
@@ -732,7 +735,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
     let accent = if st.cfg.look.accent == "monet" { st.monet } else { st.accent };
-    st.pal = Palette::new(dark, accent, st.cfg.look.tint);
+    let pal = Palette::new(dark, accent, st.cfg.look.tint);
+    st.pal = if st.cfg.look.accent == "monet" { pal.with_families(st.monet_palette) } else { pal };
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

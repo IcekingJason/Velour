@@ -49,7 +49,8 @@ fn main() {
                     apps::taskbar_pins().into_iter().map(|p| p.id).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))
                 {
                     let t = Instant::now();
-                    println!("{id}: {:?} {:?}", apps::icon(&id, 64), t.elapsed());
+                    let size = std::env::var("ICON_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(64);
+                    println!("{id}: {:?} {:?}", apps::icon(&id, size), t.elapsed());
                 }
             }
             "audio" => {
