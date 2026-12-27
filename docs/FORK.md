@@ -25,14 +25,17 @@ results when something is typed.
   With *Floating panels* off, the box itself grows into the panel; with it on, the panel opens above the box.
 - **It opens from** the box, **Win+S**, the box at the top of Start, or by typing anything while Start is open (the
   first letter moves over to Search). Win still opens Start.
-- **The panel itself** is drawn with the same care as the rest of the fork's work: a rounded search field with an
-  accent ring and a clear button; when a sign picks a mode (`+`, `:`, `>`), a small coloured pill says which one and
-  what serves it (Everything, the search engine, PowerShell); each row has a soft tile in the colour of its kind
-  (sky for sites, amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for
-  notifications), a chip naming the kind, and **the letters that matched lit up** in that colour. The card at the
-  right shows the chosen row large and its button says what Enter will do (Open, Copy, Paste, Run, Turn off, Switch,
-  Mark as done…). The footer shows the keys for what can be done now. An empty panel shows six cards to try — `gh`,
-  `10 km to mi`, `> Get-Date`, `:rust`, `wifi`, `一言` — each a click away from searching it.
+- **The panel itself** follows the Windows 11 Search rebuilt in late 2026: **one compact column, no side pane.**
+  620 px wide at most, 46 px rows, at most six of them; it shrinks to the number of results. The rounded field has an
+  accent ring, a clear button, and — when a sign picks a mode (`+`, `:`, `>`) — a small coloured pill inside the field
+  saying which one (`Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its kind (sky for
+  sites, amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for
+  notifications), a chip naming the kind, and **the letters that matched lit up** in that colour. **Switches sit
+  inline in their rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode show a real
+  switch at the right end of the row instead of a chip. The slim footer says what Enter will do to the chosen row
+  (Open, Copy, Paste, Turn off, Mark as done…); more actions live behind the `⋯` button on a chosen row (or a right
+  click) in a small menu. An empty panel shows six compact cards to try — `gh`, `10 km to mi`, `> Get-Date`, `:rust`,
+  `wifi`, `一言` — each a click away from searching it.
 - **What search finds in the app**:
   - **To-dos**: a few words of a task find it; Enter ticks it off (or puts the tick back) and the row follows at once;
     the card also opens Home on its to-do tab.
@@ -44,8 +47,8 @@ results when something is typed.
   - **Controls**: the switches of quick settings by name — Wi-Fi, Bluetooth, Quiet (do not disturb), Focus, Sound/Mute,
     Dark/Light theme, Night light — in English and Chinese words. Enter flips a switch without closing the panel and
     the row says how it is now; Night light opens the page Windows keeps for it.
-- Keyboard: ↑ ↓ choose, Enter does what the card's button says, Ctrl+Enter runs an app as administrator, Esc clears
-  the box (a second Esc closes).
+- Keyboard: ↑ ↓ choose, Enter does what the footer says (or flips the switch of a control), Ctrl+Enter runs an app as
+  administrator, Esc clears the box (a second Esc closes).
 
 Where search lives, if you want to change it:
 

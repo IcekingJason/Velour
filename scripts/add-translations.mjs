@@ -75,6 +75,14 @@ const NEW_TEXTS = [
     zhCn: '也能搜索待办、暂存内容、通知和控制项。',
     zhTw: '也能搜尋待辦、暫存內容、通知與控制項。',
   },
+  // Compact single-column Search panel (after the Windows 11 Search of late 2026).
+  { en: 'Dark mode', zhCn: '深色模式', zhTw: '深色模式' },
+  { en: 'More actions', zhCn: '更多操作', zhTw: '更多動作' },
+  {
+    en: 'Signs: + files · : web · > PowerShell · @alias tile',
+    zhCn: '符号：+ 文件 · : 网页 · > PowerShell · @alias 磁贴',
+    zhTw: '符號：+ 檔案 · : 網頁 · > PowerShell · @alias 磚塊',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

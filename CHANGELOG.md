@@ -30,10 +30,12 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
-- The Search panel was redrawn from the box down: a rounded field with an accent ring and a clear button, a coloured
-  pill that says which mode a sign picked (`+`, `:`, `>`), rows with a soft tile in the colour of their kind, a chip
-  naming the kind, the letters that matched lit up in that colour, and a preview card whose button says what Enter
-  will do (Open, Copy, Paste, Run, Turn off, Mark as done…). An empty panel offers six cards to try with one click.
+- The Search panel was reshaped after the Windows 11 Search rebuilt in late 2026: **one compact column with no side
+  pane**. It is narrower (620 px at most) and shorter (six 46 px rows at most, shrinking to what is found), with a
+  rounded field (accent ring, clear button, a coloured pill inside for the mode a sign picked), soft tinted tiles and
+  kind chips on every row, the letters that matched lit up, a slim key-cap footer that says what Enter will do, and
+  more actions behind a `⋯` button or right click. Switches for Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode sit
+  inline at the end of their row. An empty panel shows six compact cards to try with one click.
 - Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.

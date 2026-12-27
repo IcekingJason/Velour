@@ -1,28 +1,23 @@
-//! Search on its own: the box, the rows of results and the card next to them.
+//! Search on its own: one compact column, after the Windows 11 Search of late 2026 — a small rounded box, one list
+//! of results, no side pane. Switches sit inline in their rows; everything else about a row is one press of Enter,
+//! the ⋯ button or a right click away.
 //!
-//! It opens from the search box on the bar, from Win+S, from the box at the top of Start, or by typing anything
-//! while Start is open. `crate::search` decides what goes in the list; this file only paints it: every kind of row
-//! has a colour, the letters that matched are lit, and the card says what Enter will do.
+//! `crate::search` decides what goes in the list; this file only paints it: every kind has a colour, the letters that
+//! matched are lit, and the footer says what Enter will do to the chosen row.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
-const PAD: f32 = 20.0;
-pub const ROWS: usize = 8;
-const W: f32 = 840.0;
-const FIELD_H: f32 = 54.0;
-const ROW: f32 = 56.0;
-const FOOT: f32 = 26.0;
-const CARD_W: f32 = 300.0;
-/// The card with a one-line title and a one-line description, its button and nothing else.
-const CARD_BASE: f32 = 294.0;
-/// Each further thing that can be done with the chosen row.
-const EXTRA: f32 = 34.0;
-/// Title, the examples and their hint, before anything is typed.
-const EMPTY_H: f32 = 322.0;
+const PAD: f32 = 14.0;
+pub const ROWS: usize = 6;
+const W: f32 = 620.0;
+const FIELD_H: f32 = 46.0;
+const ROW: f32 = 46.0;
+const FOOT: f32 = 22.0;
+/// Halo, two lines, the example cards and the sign hint, before anything is typed.
+const EMPTY_H: f32 = 200.0;
 
 fn query(st: &State) -> &str {
     st.draft(Field::Search).trim()
@@ -55,11 +50,8 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if query(st).is_empty() {
         return (w, PAD + FIELD_H + 10.0 + EMPTY_H + PAD);
     }
-    let strip = if mode(st) == Mode::Normal { 0.0 } else { 36.0 };
-    let rows = st.results.len().clamp(1, ROWS) as f32;
-    let side = st.results.get(st.selected).map_or(CARD_BASE, |h| CARD_BASE + h.more.len().min(4) as f32 * EXTRA);
-    let list = (rows * ROW).max(side);
-    (w, PAD + FIELD_H + 10.0 + strip + list + 12.0 + FOOT + PAD)
+    let rows = if st.results.is_empty() { 2.0 } else { st.results.len().min(ROWS) as f32 };
+    (w, PAD + FIELD_H + 10.0 + rows * ROW + 8.0 + FOOT + PAD)
 }
 
 /// The colour of a kind on this theme: soft pastels on dark glass, deeper shades on white glass.
@@ -87,16 +79,12 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(10.0);
     if query(st).is_empty() {
         examples(ui, a);
-        return;
+    } else {
+        results(ui, a);
     }
-    if mode(st) != Mode::Normal {
-        mode_strip(ui, a.cut_top(26.0));
-        a.cut_top(10.0);
-    }
-    results(ui, a);
 }
 
-/// The pill at the top: the magnifier, the words and, when there are any, a button to empty it.
+/// The pill at the top: the magnifier, the words, what a sign picked and, when there are any, a button to empty it.
 fn search_field(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let on = st.field == Some(Field::Search);
@@ -110,92 +98,82 @@ fn search_field(ui: &mut Ui, r: Rect) {
     let s = ui.spot(r, placeholder, radius, Act::Field(Field::Search));
     s.role = Role::Field;
     s.glow = None;
-    let mut inner = r.inset(18.0, 0.0);
-    let ic = inner.cut_left(20.0).center(18.0, 18.0);
-    ui.p.icon(g::SEARCH, ic, 16.0, if on { c.accent } else { c.dim });
-    inner.cut_left(10.0);
-    if !st.draft(Field::Search).is_empty() {
-        let b = inner.cut_right(30.0).center(26.0, 26.0);
-        ui.p.fill(b, 13.0, c.track);
-        ui.p.icon(g::CLOSE, b, 10.0, c.dim);
-        let clear = tr("Clear");
-        ui.spot(b, clear, 13.0, Act::SearchExample(String::new())).tip = Some(clear.into());
-        inner.cut_right(8.0);
-    }
-    ui.edit(inner, Field::Search, placeholder, 15.5);
-}
-
-/// A sign in front picks a mode; this little pill says which one, in its own colour.
-fn mode_strip(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let (glyph, label, tint, sub) = match mode(st) {
-        Mode::Files => (g::FILE, tr("Files only"), Tint::Cool, if st.cfg.search.everything { "Everything".to_string() } else { String::new() }),
-        Mode::Web => (g::GLOBE, tr("Web"), Tint::Pink, st.cfg.search.engine.name().to_string()),
-        Mode::Shell => (g::CODE, tr("PowerShell"), Tint::Warm, tr("Run in PowerShell").to_string()),
-        Mode::Normal => return,
+    let mut inner = r.inset(15.0, 0.0);
+    let ic = inner.cut_left(19.0).center(17.0, 17.0);
+    ui.p.icon(g::SEARCH, ic, 15.0, if on { c.accent } else { c.dim });
+    inner.cut_left(9.0);
+    // What the sign in front picked, in its colour, inside the box where there is room for it.
+    let (glyph, label, tint) = match mode(st) {
+        Mode::Files => (g::FILE, tr("Files only"), Tint::Cool),
+        Mode::Web => (g::GLOBE, tr("Web"), Tint::Pink),
+        Mode::Shell => (g::CODE, tr("PowerShell"), Tint::Warm),
+        Mode::Normal => ('\0', "", Tint::Accent),
     };
-    let col = tint_color(&c, tint);
-    let w = 12.0 + 16.0 + 7.0 + ui.p.measure(label, 12.0, 600) + 12.0;
-    let pill = rect(r.x, r.cy() - 13.0, w, 26.0);
-    ui.p.fill(pill, 13.0, soft(&c, col, 0.17));
-    let mut p = pill.inset(11.0, 0.0);
-    ui.p.icon(glyph, p.cut_left(16.0).center(15.0, 15.0), 13.0, col);
-    p.cut_left(7.0);
-    ui.text(label, p, 12.0, 600, col);
-    if !sub.is_empty() {
-        let mut rest = r;
-        rest.cut_left(w + 10.0);
-        ui.text(&sub, rest, 11.5, 400, c.faint);
+    if mode(st) != Mode::Normal {
+        let col = tint_color(&c, tint);
+        let w = 9.0 + 13.0 + 5.0 + ui.p.measure(label, 11.0, 600) + 9.0;
+        let pill = inner.cut_right(w).center(w, 24.0);
+        ui.p.fill(pill, 12.0, soft(&c, col, 0.17));
+        let mut p = pill.inset(9.0, 0.0);
+        ui.p.icon(glyph, p.cut_left(13.0).center(12.0, 12.0), 11.0, col);
+        p.cut_left(5.0);
+        ui.text(label, p, 11.0, 600, col);
+        inner.cut_right(6.0);
     }
+    if !st.draft(Field::Search).is_empty() {
+        let b = inner.cut_right(28.0).center(24.0, 24.0);
+        ui.p.fill(b, 12.0, c.track);
+        ui.p.icon(g::CLOSE, b, 9.5, c.dim);
+        let clear = tr("Clear");
+        ui.spot(b, clear, 12.0, Act::SearchExample(String::new())).tip = Some(clear.into());
+        inner.cut_right(6.0);
+    }
+    ui.edit(inner, Field::Search, placeholder, 15.0);
 }
 
-/// Nothing typed yet: what this box finds, as a handful of cards. Clicking one searches for it at once.
+/// Nothing typed yet: what this box finds, in two rows of compact cards. Clicking one searches for it at once.
 fn examples(ui: &mut Ui, mut a: Rect) {
     let c = ui.c;
-    let halo = rect(a.cx() - 34.0, a.y + 2.0, 68.0, 68.0);
-    ui.p.fill(halo, 34.0, soft(&c, c.accent, 0.15));
-    ui.p.stroke(halo, 34.0, 1.0, c.accent.alpha(0.22));
-    ui.p.icon(g::SEARCH, halo.center(44.0, 44.0), 26.0, c.accent);
-    ui.center(tr("Search apps, files and the web"), rect(a.x, a.y + 82.0, a.w, 24.0), 16.5, 600, c.text);
-    ui.center(tr("Also finds to-dos, copied things, notifications and controls."), rect(a.x, a.y + 110.0, a.w, 18.0), 12.0, 400, c.dim);
-    a.cut_top(142.0);
-    let rows: [(char, Tint, &str, &str); 6] = [
-        (g::GLOBE, Tint::Cool, "gh", tr("Site")),
-        (g::CALC, Tint::Warm, "10 km to mi", tr("Convert")),
-        (g::CODE, Tint::Warm, "> Get-Date", tr("PowerShell")),
-        (g::SEARCH, Tint::Pink, ":rust", tr("Suggestion")),
-        (g::WIFI[4], Tint::Cool, "wifi", tr("Control")),
-        (g::TEXT, Tint::Pink, "一言", tr("A quote")),
+    let halo = rect(a.cx() - 20.0, a.y + 2.0, 40.0, 40.0);
+    ui.p.fill(halo, 20.0, soft(&c, c.accent, 0.15));
+    ui.p.stroke(halo, 20.0, 1.0, c.accent.alpha(0.22));
+    ui.p.icon(g::SEARCH, halo.center(26.0, 26.0), 17.0, c.accent);
+    ui.center(tr("Search apps, files and the web"), rect(a.x, a.y + 50.0, a.w, 20.0), 14.5, 600, c.text);
+    ui.center(tr("Also finds to-dos, copied things, notifications and controls."), rect(a.x, a.y + 72.0, a.w, 16.0), 11.5, 400, c.dim);
+    a.cut_top(100.0);
+    let rows: [(char, Tint, &str); 6] = [
+        (g::GLOBE, Tint::Cool, "gh"),
+        (g::CALC, Tint::Warm, "10 km to mi"),
+        (g::CODE, Tint::Warm, "> Get-Date"),
+        (g::SEARCH, Tint::Pink, ":rust"),
+        (g::WIFI[4], Tint::Cool, "wifi"),
+        (g::TEXT, Tint::Pink, "一言"),
     ];
-    let grid_w = 580.0f32.min(a.w);
+    let gap = 8.0;
+    let grid_w = 520.0f32.min(a.w);
     let left = a.cx() - grid_w / 2.0;
-    let cell = (grid_w - 10.0) / 2.0;
-    for (k, (glyph, tint, example, what)) in rows.into_iter().enumerate() {
-        let r = rect(left + (k % 2) as f32 * (cell + 10.0), a.y + (k / 2) as f32 * 46.0, cell, 38.0);
-        ui.p.fill(r, 12.0, c.card);
-        ui.p.stroke(r, 12.0, 1.0, c.line);
-        ui.spot(r, &format!("{example}: {what}"), 12.0, Act::SearchExample(example.into()));
+    let cell = (grid_w - 2.0 * gap) / 3.0;
+    for (k, (glyph, tint, example)) in rows.into_iter().enumerate() {
+        let r = rect(left + (k % 3) as f32 * (cell + gap), a.y + (k / 3) as f32 * 38.0, cell, 32.0);
+        ui.p.fill(r, 10.0, c.card);
+        ui.p.stroke(r, 10.0, 1.0, c.line);
+        ui.spot(r, example, 10.0, Act::SearchExample(example.into()));
         let col = tint_color(&c, tint);
-        let mut q = r.inset(10.0, 0.0);
-        let tile = q.cut_left(24.0).center(24.0, 24.0);
-        ui.p.fill(tile, 7.0, soft(&c, col, 0.18));
-        ui.p.icon(glyph, tile, 12.0, col);
-        q.cut_left(9.0);
-        let ww = ui.p.measure(what, 10.5, 600) + 2.0;
-        ui.right(what, q.cut_right(ww), 10.5, 600, col);
-        q.cut_right(6.0);
-        ui.text(example, q, 12.5, 600, c.text);
+        let mut q = r.inset(8.0, 0.0);
+        let tile = q.cut_left(22.0).center(22.0, 22.0);
+        ui.p.fill(tile, 6.5, soft(&c, col, 0.18));
+        ui.p.icon(glyph, tile, 11.0, col);
+        q.cut_left(8.0);
+        ui.text(example, q, 12.0, 600, c.text);
     }
-    a.cut_top(46.0 * 3.0 + 14.0);
-    ui.center(tr("Signs: “+” finds files only, “:” asks the web, “>” runs a command in PowerShell, “@alias” opens a pinned tile."), rect(a.x, a.y, a.w, 18.0), 11.5, 400, c.faint);
+    a.cut_top(38.0 * 2.0 + 2.0);
+    ui.center(tr("Signs: + files · : web · > PowerShell · @alias tile"), rect(a.x, a.y + 2.0, a.w, 16.0), 11.0, 400, c.faint);
 }
 
 fn results(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let foot = a.cut_bottom(FOOT);
-    a.cut_bottom(12.0);
-    let side = a.cut_right(CARD_W.min(a.w * 0.4));
-    a.cut_right(16.0);
+    a.cut_bottom(8.0);
     if st.results.is_empty() {
         let (title, sub) = if mode(st) == Mode::Files {
             (tr("No files yet"), smooth_core::search::file_only(st.draft(Field::Search)).unwrap_or("").to_string())
@@ -212,40 +190,60 @@ fn results(ui: &mut Ui, mut a: Rect) {
         row(ui, h, a.cut_top(ROW), i, i == st.selected);
     }
     footer(ui, foot, st.results.get(st.selected));
-    if let Some(h) = st.results.get(st.selected) {
-        closer(ui, h, side);
-    }
 }
 
-/// A variable-width text on a thin strip: the key caps for what can be done now, and the chosen row's first action.
+/// The key caps for what can be done now; Enter carries the name of what it will do to the chosen row.
 fn footer(ui: &mut Ui, mut foot: Rect, selected: Option<&Hit>) {
     let c = ui.c;
     let label = selected.map_or_else(|| tr("Open").to_string(), |h| primary(ui.st, h).1);
     let admin = selected.is_some_and(|h| h.more.iter().any(|m| matches!(m.2, Act::Admin(_))));
     let mut keys: Vec<(&str, String)> = vec![("Enter", label)];
     if admin {
-        keys.push(("Ctrl + Enter", tr("As administrator").into()));
+        keys.push(("Ctrl+Enter", tr("As administrator").into()));
     }
-    keys.push(("↑ ↓", tr("Choose").into()));
+    keys.push(("↑↓", tr("Choose").into()));
     keys.push(("Esc", tr("Close").into()));
     for (key, what) in keys {
-        let kw = ui.p.measure(key, 10.5, 600) + 14.0;
-        if foot.w < kw + 30.0 {
+        let kw = ui.p.measure(key, 10.0, 600) + 12.0;
+        if foot.w < kw + 26.0 {
             break;
         }
-        let kr = rect(foot.x, foot.cy() - 11.0, kw, 22.0);
-        ui.p.fill(kr, 7.0, c.raised);
-        ui.p.stroke(kr, 7.0, 1.0, c.line);
-        ui.center(key, kr, 10.5, 600, c.dim);
-        foot.cut_left(kw + 7.0);
-        let ww = ui.p.measure(&what, 11.5, 400) + 16.0;
-        ui.text(&what, rect(foot.x, foot.y, ww.min(foot.w), foot.h), 11.5, 400, c.faint);
+        let kr = rect(foot.x, foot.y + 2.0, kw, 18.0);
+        ui.p.fill(kr, 6.0, c.raised);
+        ui.p.stroke(kr, 6.0, 1.0, c.line);
+        ui.center(key, kr, 10.0, 600, c.dim);
+        foot.cut_left(kw + 6.0);
+        let ww = ui.p.measure(&what, 11.0, 400) + 14.0;
+        ui.text(&what, rect(foot.x, foot.y, ww.min(foot.w), foot.h), 11.0, 400, c.faint);
         foot.cut_left(ww.min(foot.w));
     }
 }
 
-/// The words on the main button of the card: what Enter does to the chosen row.
-fn primary(st: &State, h: &Hit) -> (Option<char>, String) {
+/// What a switch row is set to now; `None` for rows that are not switches (pages that open, plain actions).
+fn switch_state(st: &State, h: &Hit) -> Option<bool> {
+    if h.kind != tr("Control") {
+        return None;
+    }
+    match &h.act {
+        // The action carries the state it will set, so how it is now is the other way round.
+        Act::Wifi(to) | Act::Bluetooth(to) => Some(!*to),
+        Act::Mute => Some(st.sound.muted),
+        Act::Focus => Some(false),
+        Act::TimerStop => Some(true),
+        // Quiet and the dark theme: two switches set by a setting rather than an action of their own.
+        Act::Set(_) => {
+            if h.title == tr("Quiet") {
+                Some(st.cfg.alerts.do_not_disturb)
+            } else {
+                Some(st.pal.dark)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The words on Enter, in the footer and on the first line of the ⋯ menu: what Enter does to the chosen row.
+pub(crate) fn primary(st: &State, h: &Hit) -> (Option<char>, String) {
     let is_control = h.kind == tr("Control");
     match &h.act {
         Act::Copy(_) | Act::StashCopy(_) => (Some(g::COPY), tr("Copy").into()),
@@ -257,8 +255,7 @@ fn primary(st: &State, h: &Hit) -> (Option<char>, String) {
         Act::Mute => (Some(if st.sound.muted { g::SPEAKER } else { g::MUTE }), if st.sound.muted { tr("Unmute") } else { tr("Mute") }.into()),
         Act::Focus => (Some(g::FOCUS), tr("Focus").into()),
         Act::TimerStop => (Some(g::STOP), tr("Stop").into()),
-        Act::Set(_) if is_control && h.title == tr("Quiet") => (None, if st.cfg.alerts.do_not_disturb { tr("Turn off") } else { tr("Turn on") }.into()),
-        Act::Set(_) if is_control => (None, tr("Switch").into()),
+        Act::Set(_) if is_control => (None, if switch_state(st, h) == Some(true) { tr("Turn off") } else { tr("Turn on") }.into()),
         _ => (None, tr("Open").into()),
     }
 }
@@ -279,11 +276,23 @@ fn icon_tile(ui: &Ui, h: &Hit, r: Rect, radius: f32, glyph: f32, real: f32) {
 fn chip(ui: &Ui, right: f32, cy: f32, kind: &str, tint: Tint) -> f32 {
     let c = ui.c;
     let col = tint_color(&c, tint);
-    let w = ui.p.measure(kind, 10.5, 600) + 16.0;
-    let r = rect(right - w, cy - 10.5, w, 21.0);
-    ui.p.fill(r, 10.5, soft(&c, col, 0.17));
-    ui.center(kind, r, 10.5, 600, col);
+    let w = ui.p.measure(kind, 10.0, 600) + 14.0;
+    let r = rect(right - w, cy - 9.5, w, 19.0);
+    ui.p.fill(r, 9.5, soft(&c, col, 0.17));
+    ui.center(kind, r, 10.0, 600, col);
     w
+}
+
+/// The switch of a control row, drawn at the right end of the row like the ones in Quick settings.
+fn switch(ui: &Ui, right: f32, cy: f32, on: bool) {
+    let c = ui.c;
+    let t = rect(right - 38.0, cy - 10.0, 38.0, 20.0);
+    ui.p.fill(t, 10.0, if on { c.accent } else { c.track });
+    if !on {
+        ui.p.stroke(t, 10.0, 1.0, c.line);
+    }
+    let x = if on { t.right() - 10.0 } else { t.x + 10.0 };
+    ui.p.circle(x, t.cy(), 7.0, if on { c.on_accent } else { c.dim });
 }
 
 /// A title with the letters that matched lit in the colour of the kind. Accents need not be typed to light them.
@@ -301,8 +310,7 @@ fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
             continue;
         }
         if let Some(at) = low.windows(n.len()).position(|w| w == &n[..]) {
-            let better = mark.is_none_or(|(old, _)| at < old);
-            if better {
+            if mark.is_none_or(|(old, _)| at < old) {
                 mark = Some((at, n.len()));
             }
             if at == 0 {
@@ -333,93 +341,46 @@ fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
     ui.p.unclip();
 }
 
-/// Centred text that may wrap, at most `lines` lines. Returns the height it took.
-fn centered(ui: &mut Ui, text: &str, r: Rect, size: f32, weight: u16, color: Color, lines: usize) -> f32 {
-    let lh = size * 1.32;
-    let h = ui.p.shared().measure(text, size, weight, Some(r.w)).1.min(lh * lines as f32) + 1.0;
-    ui.p.clip(rect(r.x, r.y, r.w, h));
-    ui.p.text(text, rect(r.x, r.y, r.w, h + 1.0), TextStyle { size, weight, align: Align::Center, color, wrap: true });
-    ui.p.unclip();
-    h
-}
-
-/// One row of the list: sign, title with its matched letters lit, a line under it, and the kind at the right.
+/// One row of the list: sign, title with its matched letters lit, a line under it, and on the right either the kind
+/// or, for a control, the switch itself. The chosen row with more to offer shows a `⋯` for them.
 fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     let c = ui.c;
-    let q = r.inset(0.0, 3.0);
+    let q = r.inset(0.0, 2.0);
     if selected {
-        ui.p.fill(q, 14.0, c.raised);
-        ui.p.fill(rect(q.x + 1.0, q.cy() - 10.0, 3.0, 20.0), 1.5, tint_color(&c, h.tint));
+        ui.p.fill(q, 12.0, c.raised);
+        ui.p.fill(rect(q.x + 1.0, q.cy() - 9.0, 3.0, 18.0), 1.5, tint_color(&c, h.tint));
+        ui.out.ring = Some((q, 12.0));
     }
-    if selected {
-        ui.out.ring = Some((q, 14.0));
-    }
-    let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
+    let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(i));
     s.role = Role::Radio(selected);
-    s.alt = match (&h.act, &h.icon) {
-        (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
-        (_, IconRef::File(p)) if !p.starts_with("preview:") => Act::Open(What::Menu(Menu::File(p.clone()))),
-        _ => Act::None,
-    };
-    let tile = rect(q.x + 11.0, q.cy() - 18.0, 36.0, 36.0);
-    icon_tile(ui, h, tile, 10.0, 16.0, 32.0);
-    let mut t = rect(q.x + 59.0, q.y, q.w - 59.0 - 12.0, q.h);
-    let cw = ui.p.measure(h.kind, 10.5, 600) + 16.0;
-    chip(ui, t.right(), q.cy(), h.kind, h.tint);
-    t.cut_right(cw + 10.0);
+    s.alt = if h.more.is_empty() { Act::None } else { Act::Open(What::Menu(Menu::HitMore(i))) };
+    let tile = rect(q.x + 10.0, q.cy() - 15.0, 30.0, 30.0);
+    icon_tile(ui, h, tile, 8.5, 13.5, 26.0);
+    let text_x = q.x + 50.0;
+    let mut edge = q.right() - 12.0;
+    let mut more = None;
+    if selected && !h.more.is_empty() {
+        let b = rect(edge - 24.0, q.cy() - 11.0, 24.0, 22.0);
+        ui.p.icon(g::MORE, b.center(14.0, 14.0), 12.0, c.dim);
+        more = Some(b);
+        edge -= 28.0;
+    }
+    match switch_state(ui.st, h) {
+        Some(on) => switch(ui, edge, q.cy(), on),
+        None => {
+            edge -= chip(ui, edge, q.cy(), h.kind, h.tint);
+        }
+    }
+    let t = rect(text_x, q.y, (edge - 10.0 - text_x).max(20.0), q.h);
     if h.sub.is_empty() {
-        title_matched(ui, h, rect(t.x, t.y + (t.h - 22.0) / 2.0, t.w, 22.0), 14.0, 600);
+        title_matched(ui, h, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
     } else {
-        title_matched(ui, h, rect(t.x, t.y + 7.0, t.w, 21.0), 14.0, 600);
-        ui.text(&h.sub, rect(t.x, t.y + 28.0, t.w, 17.0), 11.5, 400, c.dim);
+        title_matched(ui, h, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
+        ui.text(&h.sub, rect(t.x, t.y + 22.0, t.w, 16.0), 11.0, 400, c.dim);
     }
-}
-
-/// The card next to the list: the chosen row in full, what Enter does and everything else that can be done.
-fn closer(ui: &mut Ui, h: &Hit, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let tint = tint_color(&c, h.tint);
-    ui.p.fill(r, 18.0, c.card);
-    ui.p.stroke(r, 18.0, 1.0, c.line);
-    let mut s = r.inset(16.0, 16.0);
-    // The sign, large, on a soft tile of its colour.
-    let top = s.cut_top(76.0);
-    let tile = rect(top.cx() - 36.0, top.y + 2.0, 72.0, 72.0);
-    match &h.icon {
-        IconRef::Glyph(gl) => {
-            ui.p.fill(rect(tile.x - 6.0, tile.y - 6.0, 84.0, 84.0), 26.0, soft(&c, tint, 0.09));
-            ui.p.fill(tile, 21.0, soft(&c, tint, 0.20));
-            ui.p.icon(*gl, tile, 30.0, tint);
-        }
-        _ => ui.picture(&h.icon, tile.center(68.0, 68.0)),
-    }
-    s.cut_top(14.0);
-    let th = centered(ui, &h.title, rect(s.x, s.y, s.w, 24.0 * 2.0), 16.0, 600, c.text, 2);
-    s.cut_top(th + 8.0);
-    let kw = ui.p.measure(h.kind, 10.5, 600) + 16.0;
-    chip(ui, s.cx() + kw / 2.0, s.y + 10.5, h.kind, h.tint);
-    s.cut_top(25.0);
-    if !h.sub.is_empty() {
-        s.cut_top(4.0);
-        let sh = centered(ui, &h.sub, rect(s.x, s.y, s.w, 17.0 * 2.0), 12.0, 400, c.dim, 2);
-        s.cut_top(sh);
-    }
-    s.cut_top(12.0);
-    let (glyph, label) = primary(st, h);
-    ui.button(s.cut_top(38.0), glyph, &label, Kind::Primary, Act::Result(st.selected));
-    s.cut_top(6.0);
-    for (gl, l, act) in &h.more {
-        if s.h < EXTRA {
-            break;
-        }
-        let line = s.cut_top(EXTRA - 2.0).inset(0.0, 1.0);
-        let bad = *gl == g::DELETE;
-        ui.spot(line, l, 10.0, act.clone());
-        let mut q = line.inset(8.0, 0.0);
-        ui.p.icon(*gl, q.cut_left(18.0).center(16.0, 16.0), 13.0, if bad { c.bad } else { c.dim });
-        q.cut_left(8.0);
-        ui.text(l, q, 12.5, 400, if bad { c.bad } else { c.text });
-        s.cut_top(2.0);
+    if let Some(b) = more {
+        let label = tr("More actions");
+        ui.spot(b, label, 10.0, Act::Open(What::Menu(Menu::HitMore(i)))).tip = Some(label.into());
     }
 }
 
@@ -456,6 +417,32 @@ mod tests {
         assert_eq!(primary(&st, &bare(Act::Copy("1".into()))).1, tr("Copy"));
         assert_eq!(primary(&st, &bare(Act::Paste(1))).1, tr("Paste"));
         assert_eq!(primary(&st, &bare(Act::Shell("date".into()))).1, tr("Run in PowerShell"));
+    }
+
+    #[test]
+    fn switches_follow_the_state_they_show() {
+        let mut st = state();
+        // Wi-Fi is on; the row's action sets it off; the switch reads on.
+        st.net.wifi = Some(true);
+        assert_eq!(switch_state(&st, &bare(Act::Wifi(false))), Some(true));
+        assert_eq!(switch_state(&st, &bare(Act::Wifi(true))), Some(false));
+        assert_eq!(switch_state(&st, &bare(Act::Mute)), Some(false));
+        st.sound.muted = true;
+        assert_eq!(switch_state(&st, &bare(Act::Mute)), Some(true));
+        assert_eq!(switch_state(&st, &bare(Act::Focus)), Some(false));
+        assert_eq!(switch_state(&st, &bare(Act::TimerStop)), Some(true));
+        // Quiet reads its setting.
+        let mut quiet = bare(Act::Set(std::rc::Rc::new(|c: &mut smooth_core::config::Config| c.alerts.do_not_disturb ^= true)));
+        quiet.title = tr("Quiet").into();
+        assert_eq!(switch_state(&st, &quiet), Some(false));
+        st.cfg.alerts.do_not_disturb = true;
+        assert_eq!(switch_state(&st, &quiet), Some(true));
+        assert_eq!(primary(&st, &quiet).1, tr("Turn off"));
+        // A control that opens a page has no switch; neither has a row of any other kind.
+        assert_eq!(switch_state(&st, &bare(Act::Url("ms-settings:nightlight".into()))), None);
+        let mut other = bare(Act::Mute);
+        other.kind = tr("App");
+        assert_eq!(switch_state(&st, &other), None);
     }
 
     #[test]

@@ -22,7 +22,8 @@ one 1600×1067 screen at 100 % scaling):
 
 1. starts the program and waits **28 s** — startup and the first background refresh (app list, icons) are over by then;
 2. reads the process once a second for **12 s**: memory is the median over the window (a wallpaper change or an icon
-   being loaded only moves the peak), processor time is the sum of CPU seconds during the window divided by its length.
+   being loaded only moves the peak); processor time is the average CPU second of the window with the **busiest second
+   left out**, so a single notification, tray icon or wallpaper change cannot decide the verdict.
 
 `-DataDir C:\some\Smooth` runs the same with a copy of somebody's real settings and data folder. `-Mode ""` measures
 the real thing with the taskbar hidden. `-Exe target\fast\smooth.exe` measures another build.
@@ -77,4 +78,5 @@ powershell -ExecutionPolicy Bypass -File scripts\measure.ps1
 ```
 
 A run takes about 45 seconds (28 s settle + 12 s window + quit). Every fork change so far holds every budget: see the
-table at the top (last measured: 4.27 MiB on disk, 30.2 MiB private at rest, 2.05 % of one core).
+table at the top (last measured: 4.27 MiB on disk, 30.0 MiB private at rest, 2.27 % of one core with the busiest
+second left out).

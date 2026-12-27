@@ -69,6 +69,8 @@ pub enum Menu {
     StartApp(String),
     /// One tile of the quick-launch grid in Start, by its place there.
     Tile(usize),
+    /// Everything that can be done with one row of the search list, by its place there.
+    HitMore(usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),

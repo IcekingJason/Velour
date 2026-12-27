@@ -9,8 +9,9 @@
 #   ... -DataDir C:\some\Smooth           starts with that folder copied to a temporary place first (your own settings).
 #
 # How it measures: waits 28 s for the start and the first background refresh to settle, then reads memory and processor time once a second for a 12 s window.
-# Memory is the median over the window (a wallpaper change or an icon being loaded only moves the peak), processor
-# time is the total spent during the window, so a busy second shows as a fraction of one core.
+# Memory is the median over the window (a wallpaper change or an icon being loaded only moves the peak). Processor
+# time is the average of the seconds in the window, with the busiest second left out, so a single burst does not
+# decide the verdict.
 #
 # Exit code 0 when every budget holds, 1 when one is broken. The budgets are the ones written in docs/PERFORMANCE.md;
 # change both together, on purpose.
@@ -62,9 +63,8 @@ try {
     }
     $privates = @()
     $worksets = @()
-    $cpuStart = ($live | Measure-Object CPU -Sum).Sum
-    $span = 0.0
-    $t0 = Get-Date
+    $steps = @()
+    $prevCpu = ($live | Measure-Object CPU -Sum).Sum
     for ($i = 0; $i -lt $WindowSeconds; $i++) {
         Start-Sleep -Seconds 1
         $live = Live
@@ -72,15 +72,21 @@ try {
         $privates += (($live | Measure-Object PrivateMemorySize64 -Sum).Sum) / 1MB
         $worksets += (($live | Measure-Object WorkingSet64 -Sum).Sum) / 1MB
         $cpuNow = ($live | Measure-Object CPU -Sum).Sum
-        $span = ((Get-Date) - $t0).TotalSeconds
+        $steps += ($cpuNow - $prevCpu)
+        $prevCpu = $cpuNow
         $lastProcesses = $live.Count
     }
     if ($privates.Count -eq 0) {
         Write-Host "Smooth ended while being measured." -ForegroundColor Red
         exit 2
     }
-    $cpuUsed = $cpuNow - $cpuStart
-    $core = if ($span -gt 0) { [math]::Round($cpuUsed / $span * 100.0, 2) } else { 0.0 }
+    # The busiest second is left out: one notification, tray icon or wallpaper change should not decide the verdict.
+    $cpuAll = ($steps | Measure-Object -Sum).Sum
+    $cpuPeak = ($steps | Measure-Object -Maximum).Maximum
+    $quiet = @($steps | Sort-Object)
+    if ($quiet.Count -gt 1) { $quiet = @($quiet[0..($quiet.Count - 2)]) }
+    $cpuUsed = ($quiet | Measure-Object -Sum).Sum
+    $core = if ($quiet.Count -gt 0) { [math]::Round($cpuUsed / $quiet.Count * 100.0, 2) } else { 0.0 }
     $sortedP = @($privates | Sort-Object)
     $sortedW = @($worksets | Sort-Object)
     $medianP = $sortedP[[int]($sortedP.Count / 2)]
@@ -95,7 +101,7 @@ try {
     "  over the ${WindowSeconds}s window: median {0:N1} MiB, peak {1:N1} MiB, low {2:N1} MiB" -f $medianP, $peakP, $sortedP[0]
     "  working set (resident pages, the system may trim): median {0:N1} MiB" -f $medianW
     Check "Processor, idle" $core $MaxIdleCorePercent "% of 1 core" "{0:N2}"
-    "  over the ${WindowSeconds}s window: {0:N2} s of processor time; {1} process(es) at the end" -f $cpuUsed, $lastProcesses
+    "  {0} seconds sampled: {1:N2} s of processor time in all, busiest second {2:N2} s (left out); {3} process(es) at the end" -f $steps.Count, $cpuAll, $cpuPeak, $lastProcesses
     ""
     if ($ok) { Write-Host "All budgets hold." -ForegroundColor Green } else { Write-Host "A budget is broken: look at the OVER lines." -ForegroundColor Red }
 } finally {

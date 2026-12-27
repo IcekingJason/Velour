@@ -601,3 +601,6 @@ Control = Control
 Files only = Files only
 Open to-do list = Open to-do list
 Also finds to-dos, copied things, notifications and controls. = Also finds to-dos, copied things, notifications and controls.
+Dark mode = Dark mode
+More actions = More actions
+Signs: + files · : web · > PowerShell · @alias tile = Signs: + files · : web · > PowerShell · @alias tile

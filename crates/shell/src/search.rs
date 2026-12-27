@@ -297,11 +297,10 @@ fn control_hits(st: &State, q: &str) -> Vec<Hit> {
         vec!["sound".into(), "mute".into(), "unmute".into(), "audio".into(), "volume".into(), "静音".into(), "声音".into(), "音量".into()],
     ));
     let dark = st.pal.dark;
-    let theme_title = if dark { tr("Dark").to_string() } else { tr("Light").to_string() };
     rows.push((
-        g::BRUSH,
-        theme_title,
-        tr("Theme").to_string(),
+        if dark { g::MOON } else { g::SUN },
+        tr("Dark mode").to_string(),
+        String::new(),
         Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.look.theme = if dark { Theme::Light } else { Theme::Dark })),
         vec!["dark".into(), "light".into(), "theme".into(), "dark mode".into(), "light mode".into(), "深色".into(), "浅色".into(), "主题".into(), "深色模式".into(), "浅色模式".into()],
     ));

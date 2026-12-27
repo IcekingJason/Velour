@@ -602,3 +602,6 @@ Control = 控制項
 Files only = 僅檔案
 Open to-do list = 開啟待辦清單
 Also finds to-dos, copied things, notifications and controls. = 也能搜尋待辦、暫存內容、通知與控制項。
+Dark mode = 深色模式
+More actions = 更多動作
+Signs: + files · : web · > PowerShell · @alias tile = 符號：+ 檔案 · : 網頁 · > PowerShell · @alias 磚塊

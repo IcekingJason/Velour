@@ -105,6 +105,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::UNPIN, tr("Remove from Start"), Act::TileRemove(*index)));
             v
         }
+        Menu::HitMore(index) => {
+            // A row of the search list: what Enter does comes first, the rest under it.
+            let Some(h) = st.results.get(*index) else { return vec![] };
+            let (glyph, label) = super::search::primary(st, h);
+            let mut v = vec![i(glyph.unwrap_or(NONE), &label, h.act.clone())];
+            if !h.more.is_empty() {
+                v.push(None);
+            }
+            for (gl, l, act) in &h.more {
+                let bad = *gl == g::DELETE;
+                v.push(Some(Item { glyph: *gl, label: (*l).into(), act: act.clone(), bad }));
+            }
+            v
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
