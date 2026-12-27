@@ -23,9 +23,11 @@ const ROW: f32 = 46.0;
 const FOOT: f32 = 22.0;
 /// The tile grid before anything is typed: three columns of four.
 pub const TILE_COLS: usize = 3;
-const TILE_H: f32 = 112.0;
+const TILE_H: f32 = 116.0;
 const TILE_GAP: f32 = 8.0;
 const EMPTY_H: f32 = 4.0 * TILE_H + 3.0 * TILE_GAP;
+/// How much taller the chosen row grows when it has more to offer: a preview and its actions, inline.
+const DRAWER: f32 = 46.0;
 
 fn query(st: &State) -> &str {
     st.draft(Field::Search).trim()
@@ -35,6 +37,7 @@ fn query(st: &State) -> &str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
+    Calculator,
     Files,
     Web,
     Shell,
@@ -42,7 +45,9 @@ pub enum Mode {
 
 pub fn mode(st: &State) -> Mode {
     let q = st.draft(Field::Search).trim();
-    if smooth_core::search::file_only(q).is_some() {
+    if smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma()).is_some()) {
+        Mode::Calculator
+    } else if smooth_core::search::file_only(q).is_some() {
         Mode::Files
     } else if smooth_core::search::suggestions(q).is_some() {
         Mode::Web
@@ -53,13 +58,22 @@ pub fn mode(st: &State) -> Mode {
     }
 }
 
+/// How much taller the chosen row is than the others: a drawer with its preview and actions, when it has them.
+fn drawer(st: &State) -> f32 {
+    if !query(st).is_empty() && st.results.get(st.selected).is_some_and(|h| !h.more.is_empty()) {
+        DRAWER
+    } else {
+        0.0
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let w = W.min(ctx.w - 24.0);
     if query(st).is_empty() {
         return (w, PAD + FIELD_H + 10.0 + EMPTY_H + PAD);
     }
     let rows = if st.results.is_empty() { 2.0 } else { st.results.len().min(ROWS) as f32 };
-    (w, PAD + FIELD_H + 10.0 + rows * ROW + 8.0 + FOOT + PAD)
+    (w, PAD + FIELD_H + 10.0 + rows * ROW + drawer(st) + 8.0 + FOOT + PAD)
 }
 
 /// The colour of a kind on this theme: soft pastels on dark glass, deeper shades on white glass.
@@ -112,6 +126,7 @@ fn search_field(ui: &mut Ui, r: Rect) {
     inner.cut_left(9.0);
     // What the sign in front picked, in its colour, inside the box where there is room for it.
     let (glyph, label, tint) = match mode(st) {
+        Mode::Calculator => (g::CALC, tr("Calculator"), Tint::Warm),
         Mode::Files => (g::FILE, tr("Files only"), Tint::Cool),
         Mode::Web => (g::GLOBE, tr("Web"), Tint::Pink),
         Mode::Shell => (g::CODE, tr("PowerShell"), Tint::Warm),
@@ -167,22 +182,23 @@ impl Feature {
 pub fn features() -> Vec<Feature> {
     vec![
         Feature { glyph: g::GLOBE, tint: Tint::Cool, name: "Sites", desc: "By name, tag or domain", keys: &["gh", "b站"], act: Act::SearchExample("gh".into()) },
-        Feature { glyph: g::FILE, tint: Tint::Mint, name: "Files", desc: "Everything & the Windows index", keys: &["+"], act: Act::SearchExample("+report".into()) },
-        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Convert", desc: "Units and measures", keys: &["10 km to mi"], act: Act::SearchExample("10 km to mi".into()) },
+        Feature { glyph: g::FILE, tint: Tint::Mint, name: "Files", desc: "Everything & Windows index", keys: &["+"], act: Act::SearchExample("+report".into()) },
+        Feature { glyph: g::SWITCH, tint: Tint::Warm, name: "Convert", desc: "Units and measures", keys: &["10 km to mi"], act: Act::SearchExample("10 km to mi".into()) },
         Feature { glyph: g::SEARCH, tint: Tint::Pink, name: "Web", desc: "Search with suggestions", keys: &[":"], act: Act::SearchExample(":rust".into()) },
         Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", desc: "Run and copy output", keys: &[">"], act: Act::SearchExample("> Get-Date".into()) },
         Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Controls", desc: "Wi-Fi, sound, dark mode", keys: &["wifi"], act: Act::SearchExample("wifi".into()) },
         Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", desc: "Tick off a task", keys: &[], act: Act::OpenHome(Tab::Todo) },
         Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", desc: "What you copied", keys: &["Win+V"], act: Act::Open(What::Clips) },
         Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", desc: "What you missed", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
-        Feature { glyph: g::TEXT, tint: Tint::Pink, name: "A quote", desc: "One quote to copy", keys: &["一言"], act: Act::SearchExample("一言".into()) },
+        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", desc: "=2+2*3, sqrt(16)", keys: &["="], act: Act::SearchExample("=2+2*3".into()) },
         Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", desc: "Pinned apps, recents", keys: &["Win"], act: Act::Open(What::Start) },
         Feature { glyph: g::SETTINGS, tint: Tint::Accent, name: "Quick settings", desc: "Wi-Fi, sound & more", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
     ]
 }
 
-/// Nothing typed yet: the trigger page. Three by four tiles, each in the colour of its kind; the chosen one wears
-/// the ring (arrows move it, Enter takes it, a click takes any).
+/// Nothing typed yet: the trigger page. Three by four quiet, frosted cards — one calm material for all of them, no
+/// washes of colour. Colour lives only in each card's sign, the way an app icon carries it on a home screen. The
+/// chosen card lifts a little and wears the ring (arrows move it, Enter takes it, a click takes any).
 fn tiles(ui: &mut Ui, a: Rect) {
     let c = ui.c;
     let list = features();
@@ -191,37 +207,37 @@ fn tiles(ui: &mut Ui, a: Rect) {
     for (i, f) in list.iter().enumerate() {
         let r = rect(a.x + (i % TILE_COLS) as f32 * (cell + TILE_GAP), a.y + (i / TILE_COLS) as f32 * (TILE_H + TILE_GAP), cell, TILE_H);
         let col = tint_color(&c, f.tint);
-        ui.p.fill_gradient(r, 16.0, &[(0.0, soft(&c, col, 0.20)), (1.0, soft(&c, col, 0.05))], false);
-        ui.p.stroke(r, 16.0, 1.0, c.line);
-        if i == sel {
-            ui.out.ring = Some((r, 16.0));
+        let chosen = i == sel;
+        ui.p.fill(r, 14.0, if chosen { c.raised } else { c.card });
+        ui.p.stroke(r, 14.0, 1.0, if chosen { c.accent.alpha(if c.dark { 0.5 } else { 0.65 }) } else { c.line });
+        if chosen {
+            ui.out.ring = Some((r, 14.0));
         }
         let (name, desc) = (tr(f.name), tr(f.desc));
-        ui.spot(r, &format!("{name}: {desc}"), 16.0, f.act.clone());
-        // The sign, in its own tile of colour.
-        let ic = rect(r.cx() - 17.0, r.y + 10.0, 34.0, 34.0);
-        ui.p.fill(ic, 11.0, soft(&c, col, 0.24));
+        ui.spot(r, &format!("{name}: {desc}"), 14.0, f.act.clone());
+        // The sign wears the colour.
+        let ic = rect(r.cx() - 18.0, r.y + 10.0, 36.0, 36.0);
+        ui.p.fill(ic, 10.5, soft(&c, col, 0.20));
         ui.p.icon(f.glyph, ic, 17.0, col);
-        ui.center(name, rect(r.x + 5.0, r.y + 46.0, r.w - 10.0, 17.0), 12.5, 700, c.text);
+        ui.center(name, rect(r.x + 5.0, r.y + 49.0, r.w - 10.0, 17.0), 12.5, 600, c.text);
         // A line or two about it, centred.
         let dw = r.w - 14.0;
-        let dx = rect(r.x + 7.0, r.y + 64.0, dw, 27.0);
-        let dh = ui.p.shared().measure(desc, 10.0, 400, Some(dw)).1.min(26.0) + 1.0;
-        ui.p.clip(rect(dx.x, dx.y, dw, 27.0));
+        let dx = rect(r.x + 7.0, r.y + 66.0, dw, 24.0);
+        let dh = ui.p.shared().measure(desc, 10.0, 400, Some(dw)).1.min(24.0) + 1.0;
+        ui.p.clip(dx);
         ui.p.text(desc, rect(dx.x, dx.y, dw, dh), TextStyle { size: 10.0, weight: 400, align: Align::Center, color: c.dim, wrap: true });
         ui.p.unclip();
-        // The keys that lead there, as small caps in the colour, centred under the line.
+        // The keys that lead there, as quiet caps under the line.
         if !f.keys.is_empty() {
             let kh = 16.0;
             let gap = 4.0;
-            let widths: Vec<f32> = f.keys.iter().map(|k| ui.p.measure(k, 9.5, 600) + 10.0).collect();
+            let widths: Vec<f32> = f.keys.iter().map(|k| ui.p.measure(k, 9.5, 600) + 11.0).collect();
             let total = widths.iter().sum::<f32>() + gap * (f.keys.len() as f32 - 1.0);
             let mut x = r.cx() - total / 2.0;
             for (k, w) in f.keys.iter().zip(widths) {
                 let kr = rect(x, r.bottom() - 8.0 - kh, w, kh);
-                ui.p.fill(kr, 5.0, soft(&c, col, 0.26));
-                ui.p.stroke(kr, 5.0, 1.0, col.alpha(0.35));
-                ui.center(k, kr, 9.5, 600, if c.dark { c.text } else { col });
+                ui.p.fill(kr, 5.0, c.track);
+                ui.center(k, kr, 9.5, 600, c.dim);
                 x += w + gap;
             }
         }
@@ -244,8 +260,13 @@ fn results(ui: &mut Ui, mut a: Rect) {
         footer(ui, foot, None);
         return;
     }
+    let mut y = a.y;
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
-        row(ui, h, a.cut_top(ROW), i, i == st.selected);
+        let selected = i == st.selected;
+        // The chosen row opens a drawer: room for its preview and what can be done with it, in place.
+        let tall = ROW + if selected && !h.more.is_empty() { DRAWER } else { 0.0 };
+        row(ui, h, rect(a.x, y, a.w, tall), i, selected);
+        y += tall;
     }
     footer(ui, foot, st.results.get(st.selected));
 }
@@ -399,37 +420,64 @@ fn title_matched(ui: &mut Ui, h: &Hit, r: Rect, size: f32, weight: u16) {
     ui.p.unclip();
 }
 
-/// One row of the list: sign, title with its matched letters lit, a line under it, and on the right either the kind
-/// or, for a control, the switch itself. The chosen row with more to offer shows a `⋯` for them.
+const PILL_GAP: f32 = 6.0;
+/// Width of an action pill in the drawer: padding, sign, gap, words, padding.
+fn pill_width(ui: &Ui, label: &str) -> f32 {
+    9.0 + 12.0 + 5.0 + ui.p.measure(label, 11.0, 500) + 10.0
+}
+
+/// One row of the list. At rest: sign, title with its matched letters lit, a line under it, and on the right either
+/// the kind or, for a control, the switch itself. The chosen row opens a drawer under its words: a preview for a
+/// copied picture and the things that can be done with the row as pills, right where the eye already is; whatever
+/// does not fit stays behind `⋯` and in the right-click menu.
 fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     let c = ui.c;
     let q = r.inset(0.0, 2.0);
+    let opened = selected && !h.more.is_empty();
+    let top = rect(q.x, q.y, q.w, ROW - 4.0);
     if selected {
         ui.p.fill(q, 12.0, c.raised);
-        ui.p.fill(rect(q.x + 1.0, q.cy() - 9.0, 3.0, 18.0), 1.5, tint_color(&c, h.tint));
+        ui.p.fill(rect(q.x + 1.0, top.cy() - 9.0, 3.0, 18.0), 1.5, tint_color(&c, h.tint));
         ui.out.ring = Some((q, 12.0));
     }
-    let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(i));
+    // How many of the row's actions fit in the drawer as pills, left to right.
+    let thumb = matches!(&h.icon, IconRef::File(p) if p.starts_with("preview:"));
+    let drawer_w = q.w - 24.0 - if thumb && opened { 44.0 } else { 0.0 };
+    let mut pills: Vec<f32> = vec![];
+    let mut used = 0.0;
+    if opened {
+        for (_, l, _) in &h.more {
+            let w = pill_width(ui, l);
+            let add = if pills.is_empty() { w } else { w + PILL_GAP };
+            if used + add > drawer_w + 0.5 {
+                break;
+            }
+            used += add;
+            pills.push(w);
+        }
+    }
+    let overflow = opened && pills.len() < h.more.len();
+    let s = ui.spot(top, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(i));
     s.role = Role::Radio(selected);
     s.alt = if h.more.is_empty() { Act::None } else { Act::Open(What::Menu(Menu::HitMore(i))) };
-    let tile = rect(q.x + 10.0, q.cy() - 15.0, 30.0, 30.0);
+    let tile = rect(top.x + 10.0, top.cy() - 15.0, 30.0, 30.0);
     icon_tile(ui, h, tile, 8.5, 13.5, 26.0);
-    let text_x = q.x + 50.0;
-    let mut edge = q.right() - 12.0;
+    let text_x = top.x + 50.0;
+    let mut edge = top.right() - 12.0;
     let mut more = None;
-    if selected && !h.more.is_empty() {
-        let b = rect(edge - 24.0, q.cy() - 11.0, 24.0, 22.0);
+    if overflow {
+        let b = rect(edge - 24.0, top.cy() - 11.0, 24.0, 22.0);
         ui.p.icon(g::MORE, b.center(14.0, 14.0), 12.0, c.dim);
         more = Some(b);
         edge -= 28.0;
     }
     match switch_state(ui.st, h) {
-        Some(on) => switch(ui, edge, q.cy(), on),
+        Some(on) => switch(ui, edge, top.cy(), on),
         None => {
-            edge -= chip(ui, edge, q.cy(), h.kind, h.tint);
+            edge -= chip(ui, edge, top.cy(), h.kind, h.tint);
         }
     }
-    let t = rect(text_x, q.y, (edge - 10.0 - text_x).max(20.0), q.h);
+    let t = rect(text_x, top.y, (edge - 10.0 - text_x).max(20.0), top.h);
     if h.sub.is_empty() {
         title_matched(ui, h, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
     } else {
@@ -442,6 +490,28 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     if let Some(b) = more {
         let label = tr("More actions");
         ui.spot(b, label, 10.0, Act::Open(What::Menu(Menu::HitMore(i)))).tip = Some(label.into());
+    }
+    if opened {
+        // The drawer sits under the words of the row, inside the same card.
+        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, DRAWER - 6.0);
+        if thumb {
+            // A copied picture shows itself before anything is opened.
+            let fr = rect(d.x, d.cy() - 17.0, 34.0, 34.0);
+            ui.p.fill(fr, 8.0, c.track);
+            ui.picture(&h.icon, fr.inset(2.0, 2.0));
+            ui.p.stroke(fr, 8.0, 1.0, c.line);
+            d.cut_left(44.0);
+        }
+        let mut x = d.x;
+        for ((gl, l, act), w) in h.more.iter().zip(&pills) {
+            let pr = rect(x, d.cy() - 13.0, *w, 26.0);
+            let bad = *gl == g::DELETE;
+            ui.p.fill(pr, 13.0, c.track);
+            ui.p.icon(*gl, rect(pr.x + 9.0, pr.cy() - 6.0, 12.0, 12.0), 11.0, if bad { c.bad } else { c.dim });
+            ui.text(l, rect(pr.x + 26.0, pr.y, pr.w - 34.0, pr.h), 11.0, 500, if bad { c.bad } else { c.text });
+            ui.spot(pr, l, 13.0, act.clone());
+            x += *w + PILL_GAP;
+        }
     }
 }
 
@@ -513,10 +583,12 @@ mod tests {
         assert_eq!((f[0].name, f[0].act_matches_example()), ("Sites", Some("gh")));
         // Typing tiles fill the box with a working example; the rest open the panel they stand for.
         let examples = f.iter().filter_map(|x| x.act_matches_example()).collect::<Vec<_>>();
-        assert_eq!(examples, ["gh", "+report", "10 km to mi", ":rust", "> Get-Date", "wifi", "一言"]);
+        assert_eq!(examples, ["gh", "+report", "10 km to mi", ":rust", "> Get-Date", "wifi", "=2+2*3"]);
         assert!(matches!(f[6].act, Act::OpenHome(Tab::Todo)));
         assert!(matches!(f[7].act, Act::Open(What::Clips)));
         assert!(matches!(f[8].act, Act::OpenHome(Tab::Notes)));
+        // The calculator stands where the quote once did: nothing from a service is built into the app.
+        assert_eq!((f[9].name, f[9].keys), ("Calculator", &["="][..]));
         assert!(matches!(f[10].act, Act::Open(What::Start)));
         assert!(matches!(f[11].act, Act::Open(What::Quick(Quick::Main))));
         // Every tile says what it is in words, and the ones led to by keys show them.
@@ -537,8 +609,35 @@ mod tests {
         assert_eq!(mode_of(&mut st, "+report"), Mode::Files);
         assert_eq!(mode_of(&mut st, ":rust"), Mode::Web);
         assert_eq!(mode_of(&mut st, "> Get-Date"), Mode::Shell);
+        // `=` is the calculator only when there is a sum behind it that works; a slip falls back to plain search.
+        assert_eq!(mode_of(&mut st, "=2+2*3"), Mode::Calculator);
+        assert_eq!(mode_of(&mut st, "=sqrt(16)"), Mode::Calculator);
+        assert_eq!(mode_of(&mut st, "=oops"), Mode::Normal);
+        assert_eq!(mode_of(&mut st, "=1/0"), Mode::Normal);
         // A sign in the middle of a sentence is just a character.
         assert_eq!(mode_of(&mut st, "a + b"), Mode::Normal);
         assert_eq!(mode_of(&mut st, "a : b"), Mode::Normal);
+    }
+
+    #[test]
+    fn only_the_chosen_row_grows_a_drawer() {
+        let mut st = state();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        // With nothing in the box there is no list and no drawer.
+        assert_eq!(drawer(&st), 0.0);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("gh"));
+        st.results = crate::search::results(&st, "gh");
+        // The first row of `gh` is a site with actions to offer, so it opens a drawer.
+        st.selected = 0;
+        assert!(st.results[0].more.iter().any(|m| m.1 == tr("Pin to Start")));
+        assert_eq!(drawer(&st), DRAWER);
+        let (_, tall) = size(&st, ctx);
+        // A row with nothing more to offer does not grow: the web search row at the bottom.
+        let web = st.results.iter().position(|h| h.kind == tr("Web")).unwrap();
+        assert!(st.results[web].more.is_empty());
+        st.selected = web;
+        assert_eq!(drawer(&st), 0.0);
+        let (_, short) = size(&st, ctx);
+        assert_eq!(tall - short, DRAWER);
     }
 }

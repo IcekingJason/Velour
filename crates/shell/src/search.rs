@@ -369,6 +369,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(rest) = search::suggestions(q) {
         return suggestion_hits(st, rest);
     }
+    // `=2+2*3` asks the calculator on purpose, the way SuperDuperUltraLauncher's `=` mode does: one answer, ready to
+    // copy. A slip in the expression is not hijacked; the usual search rows answer instead.
+    if let Some(expr) = search::calculator(q) {
+        if let Some(x) = calc::eval(expr, smooth_platform::util::decimal_comma()) {
+            let s = calc::show(x);
+            return vec![hit(&s, &format!("= {expr}"), IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000)];
+        }
+    }
     let mut v = vec![];
     if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
         let s = calc::show(x);
@@ -597,6 +605,26 @@ mod tests {
         let site = results(&st, "gh").into_iter().find(|h| h.kind == "Site").unwrap();
         assert!(site.more.iter().any(|m| matches!(&m.2, Act::TilePin(t) if t.kind == TileKind::Site && t.target == "https://github.com")));
     }
+    #[test]
+    fn the_calculator_answers_the_equal_sign() {
+        let st = state();
+        let r = results(&st, "=2+2*3");
+        assert_eq!(r.len(), 1, "the calculator has the panel to itself");
+        assert_eq!((r[0].title.as_str(), r[0].kind), ("8", "Result"));
+        assert!(matches!(r[0].act, Act::Copy(ref t) if t == "8"));
+        assert!(r[0].sub.contains("2+2*3"));
+        assert_eq!(results(&st, "=sqrt(16)")[0].title, "4");
+        assert_eq!(results(&st, "=pi*2")[0].title, "6.2831853072");
+        // A slip in the expression is not hijacked: the usual search rows answer instead.
+        for bad in ["=nope", "=1/0", "="] {
+            let rows = results(&st, bad);
+            assert!(rows.iter().all(|h| h.kind != "Result"), "{bad}");
+        }
+        assert!(results(&st, "=nope").iter().any(|h| matches!(h.act, Act::Url(_))));
+        // Without the sign a sum still works as it always did.
+        assert_eq!(results(&st, "2+2*3")[0].title, "8");
+    }
+
     #[test]
     fn the_kept_things_and_switches_are_found() {
         use smooth_core::stash::StashKind;

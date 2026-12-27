@@ -618,3 +618,7 @@ What you missed = 错过的通知
 One quote to copy = 一句话，可复制
 Pinned apps, recents = 固定应用与最近文件
 Wi-Fi, sound & more = Wi-Fi、声音等
+Calculator = 计算器
+=2+2*3, sqrt(16) = =2+2*3, sqrt(16)
+Everything & Windows index = Everything 与 Windows 索引
+Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate. = 输入“10 km to mi”或“100 c to f”换算单位；输入“=2+2*3”直接计算。

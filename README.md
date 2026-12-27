@@ -6,8 +6,9 @@
 > **Fork.** This is [IcekingJason/smooth](https://github.com/IcekingJason/smooth), a fork of
 > [fursonek/smooth](https://github.com/fursonek/smooth) under the same GPL-3.0 licence and the same rule: **no WebView,
 > no browser engine**. It adds a quick-launch grid of mixed tiles with trigger aliases, file search through Everything,
-> web suggestions and page previews, unit conversion, PowerShell commands, and plug-in modules on uAPI (starting with
-> 一言). What changed and how to add a module: [docs/FORK.md](docs/FORK.md).
+> web suggestions and page previews, unit conversion, a `=` calculator, PowerShell commands, and a plug-in scaffold
+> for modules you add yourself (no service content is built in). What changed and how to add a module:
+> [docs/FORK.md](docs/FORK.md).
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 

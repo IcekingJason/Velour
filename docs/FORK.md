@@ -27,17 +27,24 @@ results when something is typed.
   first letter moves over to Search). Win still opens Start.
 - **The panel itself** follows the Windows 11 Search rebuilt in late 2026: **one compact column, no side pane.**
   500 px wide, 46 px rows, at most six of them; it shrinks to the number of results. The rounded field has an accent
-  ring, a clear button, and — when a sign picks a mode (`+`, `:`, `>`) — a small coloured pill inside the field saying
-  which one (`Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its kind (sky for sites,
-  amber for conversions, mint for files and to-dos, pink for the stash and suggestions, violet for notifications), a
-  chip naming the kind, and **the letters that matched lit up** in that colour. **Switches sit inline in their
-  rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode show a real switch at the
-  right end of the row instead of a chip. The slim footer says what Enter will do to the chosen row (Open, Copy,
-  Paste, Turn off, Mark as done…); more actions live behind the `⋯` button on a chosen row (or a right click) in a
-  small menu.
+  ring, a clear button, and — when a sign picks a mode (`=`, `+`, `:`, `>`) — a small coloured pill inside the field
+  saying which one (`Calculator`, `Files only`, `Web`, `PowerShell`). Each row has a soft tile in the colour of its
+  kind (sky for sites, amber for conversions and sums, mint for files and to-dos, pink for the stash and suggestions,
+  violet for notifications), a chip naming the kind, and **the letters that matched lit up** in that colour.
+  **Switches sit inline in their rows**, as in the new Windows Search: Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark
+  mode show a real switch at the right end of the row instead of a chip.
+- **The chosen row opens a drawer, in place** (Windows' inline previews and actions, without a side pane): under its
+  words the focused row grows by 46 px and shows what can be done with it as pill buttons — *Pin to Start*, *Only
+  copy*, *Draw on it*, *Show in folder*, *Keep*, *Dismiss*… — and, for a copied picture, its **thumbnail** right next
+  to them. Whatever does not fit in the row stays behind the `⋯` button on the right of the header and in the
+  right-click menu, whose first line is always what Enter does. The panel height follows the chosen row, so arrowing
+  through the list lets it breathe in and out. The slim footer says what Enter will do to the chosen row (Open, Copy,
+  Paste, Turn off, Mark as done…).
 - **Before anything is typed** the panel is a trigger page in the manner of SuperDuperUltraLauncher's `?` page: a
-  **3 × 4 grid of tiles** (500 × 556 px, not a flat strip), one per thing search can do, each with a tinted gradient
-  in its colour, its sign, its name, a line about it and the keys that lead there:
+  **3 × 4 grid of tiles** (500 × 572 px, not a flat strip), one per thing search can do. All tiles share one calm
+  frosted material (no washes of colour, no gradients): a translucent card, a hairline, a rounded sign that carries
+  the colour, the name, a line about it and the keys that lead there in quiet caps. The chosen tile lifts a little,
+  brightens and wears the accent ring:
 
   | Tile | Keys | What it does |
   | --- | --- | --- |
@@ -50,7 +57,7 @@ results when something is typed.
   | To do | — | opens Home on the to-do list |
   | Clipboard | `Win+V` | opens the stash of copied things |
   | Notifications | `Win+N` | opens Home on notifications |
-  | A quote | `一言` | a quote from uAPI |
+  | Calculator | `=` | `=2+2*3` — SuperDuperUltraLauncher's `=` calculator mode |
   | Start | `Win` | opens Start (pinned tiles, recent files, all apps) |
   | Quick settings | `Win+A` | opens Quick settings |
 
@@ -58,11 +65,11 @@ results when something is typed.
   switches at once to the list of results.
 - **What search finds in the app**:
   - **To-dos**: a few words of a task find it; Enter ticks it off (or puts the tick back) and the row follows at once;
-    the card also opens Home on its to-do tab.
+    the row's actions also open Home on its to-do tab.
   - **The stash** (what was copied and kept): texts, links, colours, codes, files and pictures, found by the same
-    search the clipboard panel uses; Enter pastes it where you were, and the card offers only copy, keep/unpin, open
+    search the clipboard panel uses; Enter pastes it where you were, and the drawer offers only copy, keep/unpin, open
     link, draw on a picture, show in folder and delete.
-  - **Notifications**: title, body and app are searched; Enter opens what the notification came from, the card's
+  - **Notifications**: title, body and app are searched; Enter opens what the notification came from, the drawer's
     Dismiss removes it and the list follows.
   - **Controls**: the switches of quick settings by name — Wi-Fi, Bluetooth, Quiet (do not disturb), Focus, Sound/Mute,
     Dark/Light theme, Night light — in English and Chinese words. Enter flips a switch without closing the panel and
@@ -113,6 +120,7 @@ Old configs with `start_pins = ["notepad", "steam:10"]` still load: a bare strin
 | `> Get-Date` | Runs the command in Windows PowerShell (hidden, profile skipped, 10 s limit) and shows what it printed in a panel. Enter or the Copy button copies the output; *Run again* repeats it. The command itself can be copied from its line. |
 | `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). Needs Everything or the Windows index. |
 | `:rust` | Web mode: Bing's suggestions above the direct search row. Enter searches the chosen suggestion. |
+| `=2+2*3` | Calculator mode (SuperDuperUltraLauncher's `=`): one result row, Enter copies the number. `=sqrt(16)`, `=pi*2`, `=15% of 80` work too; a slip like `=nope` or `=1/0` falls back to ordinary search. Without `=` a sum typed into the box still shows its result among the rows, as before. |
 | `@alias` | The pinned tile with that alias first. |
 
 ### Sites shelf
@@ -144,27 +152,28 @@ hidden/system files are left out. When Everything is not there, the Windows inde
 - Clearer rows: sites, conversions, pinned tiles, suggestions and files each carry their own kind label; everything
   still sorts by one score, so the best answer stays first.
 
-### Plug-in modules and uAPI
+### Plug-in modules and uAPI (scaffold only)
 
-A small native module system, ready for more uAPI-backed features (a hot list next, a picture of the day later):
+A small native module system — **with no module built in**. Content that comes from a service such as uAPI (a quote,
+a hot list, a picture of the day) is not shipped inside the program: it belongs in a module somebody adds on purpose,
+so what runs and what talks to the network stays the user's choice.
 
 - `crates/core/src/plug.rs` — the shared panel shape: title, tone (warm/cool/pink/mint), input line, chips, rows
   (open a link or copy text), status (idle/loading/ready/failed), note.
-- `crates/core/src/uapi.rs` + `crates/platform/src/uapi.rs` — one uAPI client: base address, `Authorization: Bearer`
-  for a key, `Ratelimit` header parsing (resource pack, balance, guest points), error messages.
-- `crates/shell/src/plugins.rs` + `crates/shell/src/plugins/*.rs` — the registry. Typing a module's trigger word as the
-  first word of Start opens its panel; the rest of the line goes to the module, and its input line stays editable
-  (pauses in typing trigger a fresh fetch).
-- `crates/shell/src/views/module.rs` — the one view every module draws in.
-- First module: **一言** (`plugins/saying.rs`), triggers `一言`, `/一言`, `hitokoto`, `yiyan`. It asks uAPI's free
-  `/api/v1/saying`, shows the quote with its source and author; Enter or a click copies it, the refresh button asks for
-  another.
-- Optional key: `[uapi] key = "…"` in `config.toml` (guests get the monthly guest allowance without one).
+- `crates/core/src/uapi.rs` + `crates/platform/src/uapi.rs` — a small uAPI client: base address, `Authorization:
+  Bearer` for a key, `Ratelimit` header parsing (resource pack, balance, guest points), error messages, GET and JSON
+  POST.
+- `crates/shell/src/plugins.rs` — the registry (`PLUGINS`, empty) and `crates/shell/src/views/module.rs` — the one
+  view every module draws in. Typing a module's trigger word as the first word of Start or Search opens its panel;
+  the rest of the line goes to the module, and its input line stays editable (pauses in typing trigger a fresh fetch).
+- Optional key for modules that want one: `[uapi] key = "…"` in `config.toml` (guests get the monthly guest allowance
+  without one).
 
 To add a module: create `crates/shell/src/plugins/<id>.rs` with a `Plugin` (id, glyph, triggers, English text keys,
 tone, `load`), add its `tr("…")` texts to `scripts/add-translations.mjs` and run it, then add one line to `PLUGINS` in
 `plugins.rs`. The module gets its panel, keyboard (↑/↓ choose, Enter opens or copies, chips by click), async fetch and
-error state for free.
+error state for free. `--render plugin-single`, `plugin-loading`, `plugin-failed` and `plugin-chips` show the panel
+with made-up data.
 
 ## Building on this machine
 
@@ -196,9 +205,9 @@ target\fast\smooth.exe --try
 Views made up for the new pieces (`--render <view> out.png [light] [de]`):
 
 `tiles`, `tiles-edit`, `menu-tile`, `search-empty`, `search-tiles`, `search-sites`, `search-convert`, `search-files`,
-`search-suggest`, `search-shell`, `search-todos`, `search-notes`, `search-stash`, `search-controls`, `plugin-quote`,
-`plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`, `shell-running`, `shell-failed`, and `bar` with the
-Search box on it.
+`search-suggest`, `search-shell`, `search-calc`, `search-picture`, `search-todos`, `search-notes`, `search-stash`,
+`search-controls`, `plugin-single`, `plugin-loading`, `plugin-failed`, `plugin-chips`, `shell`, `shell-running`,
+`shell-failed`, and `bar` with the Search box on it.
 
 Probe the platform pieces without the interface:
 
@@ -212,7 +221,7 @@ cargo run -p smooth-platform --example probe -- ps Write-Output hello
 
 ## Size, memory and processor
 
-Release build: **4.29 MiB** (upstream v0.6.0: 3.95 MiB; +339 KiB for everything in this fork, no new dependencies).
+Release build: **4.27 MiB** (upstream v0.6.0: 3.95 MiB; +322 KiB for everything in this fork, no new dependencies).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
 `powershell -ExecutionPolicy Bypass -File scripts\measure.ps1` (exit code 1 when a budget is over).

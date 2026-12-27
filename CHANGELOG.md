@@ -20,13 +20,17 @@ those who use Smooth: what they will notice, in plain words.
 - `:rust` asks Bing what people type next and puts the suggestions above the web search row. A typed address shows the
   page's own title and description once it answers.
 - `>command` runs it in PowerShell and shows what it printed; Enter copies the output.
-- Plug-in modules on uAPI, drawn in one native panel with the same glass and springs: the first is 一言 (`一言`,
-  `hitokoto`) — Enter copies the quote, refresh asks for another. No WebView anywhere.
+- `=2+2*3` is a calculator mode after SuperDuperUltraLauncher's: one result row, Enter copies the number. `=sqrt(16)`,
+  `=pi*2` and `=15% of 80` work too; a slip falls back to ordinary search.
+- A plug-in scaffold (registry, shared panel, uAPI client) for modules you add yourself, drawn in one native panel
+  with the same glass and springs. **Nothing is built in**: the earlier 一言/uAPI module was removed — content from a
+  service belongs in a module the user adds, not inside the program. No WebView anywhere.
 
-- Search finds what is kept in the app, too: **to-dos** (Enter ticks one off; the card opens the to-do list), the
-  **stash** of copied things (Enter pastes; the card copies, keeps, opens or deletes), **notifications** (Enter opens
-  what they came from; the card dismisses them) and the **switches of quick settings** by name — `wifi`, `bluetooth`,
-  `quiet`, `focus`, `sound`, `mute`, `dark`, `night light`… Enter flips a switch and the row says how it is now.
+- Search finds what is kept in the app, too: **to-dos** (Enter ticks one off; the row's actions open the to-do list),
+  the **stash** of copied things (Enter pastes; the drawer copies, keeps, opens or deletes), **notifications** (Enter
+  opens what they came from; the drawer dismisses them) and the **switches of quick settings** by name — `wifi`,
+  `bluetooth`, `quiet`, `focus`, `sound`, `mute`, `dark`, `night light`… Enter flips a switch and the row says how it
+  is now.
 
 ### Better
 
@@ -37,9 +41,15 @@ those who use Smooth: what they will notice, in plain words.
   actions behind a `⋯` button or right click. Switches for Wi-Fi, Bluetooth, Quiet, Focus, Mute and Dark mode sit
   inline at the end of their row.
 - Before anything is typed, Search is a **trigger page** (in the manner of SuperDuperUltraLauncher's): a 3 × 4 grid
-  of tinted tiles — Sites, Files, Convert, Web, PowerShell, Controls, To do, Clipboard, Notifications, A quote, Start,
-  Quick settings — each with its sign, a line about it and the keys that lead there. Arrows move through the grid,
-  Enter takes the chosen tile, a click takes any, and typing anywhere goes straight to the results.
+  of quiet frosted cards — Sites, Files, Convert, Web, PowerShell, Controls, To do, Clipboard, Notifications,
+  Calculator, Start, Quick settings — each with its sign, a line about it and the keys that lead there. One calm
+  material for every card, no colour washes or gradients: colour lives only in each card's rounded sign. Arrows move
+  the ring through the grid, Enter takes the chosen tile, a click takes any, and typing anywhere goes straight to the
+  results.
+- **The chosen row opens a drawer in place**, like Windows' inline previews and actions: it grows under its words to
+  show what can be done with it as pill buttons (Pin to Start, Only copy, Draw on it, Show in folder, Keep,
+  Dismiss…) and, for a copied picture, its thumbnail. Whatever does not fit stays behind `⋯` or a right click, whose
+  first line is always what Enter does; the panel height breathes with the chosen row.
 - Two letters hidden inside another word (`gh` in `night`) no longer bring switches or settings pages into the list.
 - New interface texts are in Simplified and Traditional Chinese; other languages show the English words until they are
   translated.

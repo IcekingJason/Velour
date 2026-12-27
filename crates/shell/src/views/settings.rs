@@ -314,7 +314,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
             l.note(tr("Signs: “+” finds files only, “:” asks the web, “>” runs a command in PowerShell, “@alias” opens a pinned tile."));
-            l.note(tr("Type “10 km to mi” or “100 c to f” to convert units; type “一言” for a quote."));
+            l.note(tr("Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));

@@ -44,6 +44,8 @@ pub mod g {
     pub const FILE: char = '\u{E8A5}';
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
+    /// Two arrows trading places (Segoe Fluent Icons "Switch").
+    pub const SWITCH: char = '\u{E8AB}';
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';

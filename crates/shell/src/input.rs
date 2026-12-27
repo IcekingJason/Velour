@@ -836,7 +836,7 @@ impl App {
         match f {
             Field::Search => {
                 let q = self.st.draft(f).trim().to_string();
-                // A module's trigger word opens it straight away: `一言`, `热榜 微博`.
+                // A module's trigger word opens it straight away: `热榜 微博` (for a module somebody adds).
                 if matches!(self.panel(), Some(What::Start | What::Search)) {
                     if let Some((plugin, rest)) = crate::plugins::trigger(&q) {
                         self.open_module(plugin, rest);

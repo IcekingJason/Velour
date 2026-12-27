@@ -615,3 +615,7 @@ What you missed = What you missed
 One quote to copy = One quote to copy
 Pinned apps, recents = Pinned apps, recents
 Wi-Fi, sound & more = Wi-Fi, sound & more
+Calculator = Calculator
+=2+2*3, sqrt(16) = =2+2*3, sqrt(16)
+Everything & Windows index = Everything & Windows index
+Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate. = Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate.

@@ -178,6 +178,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = crate::search::results(st, "> Get-Date");
             What::Search
         }
+        "search-calc" => {
+            st.drafts.insert(Field::Search, TextBox::new("=2+2*3"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "=2+2*3");
+            What::Search
+        }
+        "search-picture" => {
+            // A copied picture: the chosen row's drawer shows the thumbnail and the pills.
+            copy(st);
+            st.drafts.insert(Field::Search, TextBox::new("picture"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "picture");
+            What::Search
+        }
         "search-todos" | "search-notes" | "search-stash" | "search-controls" => {
             // The kept things and the switches, found by the same box.
             let q = match name {
@@ -202,15 +216,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() })]);
             What::Menu(Menu::Tile(0))
         }
-        "plugin-quote" | "plugin-loading" | "plugin-failed" => {
+        "plugin-single" | "plugin-loading" | "plugin-failed" => {
+            // The one panel every plug-in module draws in; no module ships with the fork, this is made up.
             use smooth_core::plug::{Item, Panel, Status, Tone};
-            let base = |status: Status| Panel { module: "saying".into(), title: tr("A quote").into(), tone: Tone::Warm, status, chips: vec![], items: vec![], note: "Enter copies the quote".into() };
+            let base = |status: Status| Panel { module: "demo".into(), title: "Hot lists".into(), tone: Tone::Warm, status, chips: vec![], items: vec![], note: "Enter opens".into() };
             st.module = Some(match name {
                 "plugin-loading" => Panel { status: Status::Loading, ..base(Status::Idle) },
                 "plugin-failed" => Panel { status: Status::Failed(tr("Could not connect").into()), ..base(Status::Idle) },
                 _ => Panel {
                     items: vec![Item {
-                        title: "生活明朗，万物可爱。".into(), sub: "网络 · 佚名".into(), badge: String::new(), open: String::new(), copy: "生活明朗，万物可爱。".into()
+                        title: "Something everybody is reading right now".into(),
+                        sub: "12.3万".into(),
+                        badge: String::new(),
+                        open: "https://example.com/1".into(),
+                        copy: String::new(),
                     }],
                     ..base(Status::Ready)
                 },
@@ -220,10 +239,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Plugin
         }
         "plugin-chips" => {
-            // How a module with chips and rows will look; the quote module has none yet.
+            // How a module with chips and rows looks.
             use smooth_core::plug::{Chip, Item, Panel, Status, Tone};
             st.module = Some(Panel {
-                module: "saying".into(),
+                module: "demo".into(),
                 title: "Hot lists · Weibo".into(),
                 tone: Tone::Cool,
                 status: Status::Ready,

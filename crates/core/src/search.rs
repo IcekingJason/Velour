@@ -120,6 +120,13 @@ pub fn shell_command(q: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// `=2+2*3` asks the calculator on purpose, the way SuperDuperUltraLauncher's `=` mode does. The expression after the
+/// sign, trimmed; `None` when there is none.
+pub fn calculator(q: &str) -> Option<&str> {
+    let rest = q.trim().strip_prefix('=').or_else(|| q.trim().strip_prefix('＝'))?.trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -196,5 +203,9 @@ mod tests {
         assert_eq!(shell_command("> Get-Date"), Some("Get-Date"));
         assert_eq!(shell_command(">"), None);
         assert_eq!(shell_command("a > b"), None);
+        assert_eq!(calculator("=2+2*3"), Some("2+2*3"));
+        assert_eq!(calculator(" ＝ sqrt(16) "), Some("sqrt(16)"));
+        assert_eq!(calculator("="), None);
+        assert_eq!(calculator("2+2=4"), None);
     }
 }

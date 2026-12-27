@@ -1,8 +1,8 @@
-//! uAPI (https://uapis.cn): the one place for its address, quota header and shared answers.
+//! uAPI (https://uapis.cn): the one place for its address, quota header and refused answers.
 //!
 //! Guests get a monthly allowance by address; a key gives more. The shell keeps the key in the settings and
-//! `platform::uapi` makes the requests. Modules built on top (a quote, a hot list, a picture of the day) only
-//! parse JSON and draw what this returns.
+//! `platform::uapi` makes the requests. A module you add as a plug-in (a hot list, a picture of the day) only parses
+//! the JSON and draws what this returns; nothing from the service is built into the program.
 
 pub const BASE: &str = "https://uapis.cn";
 
@@ -53,27 +53,6 @@ pub fn url(path: &str, params: &[(&str, &str)]) -> String {
     out
 }
 
-/// One quote from `/api/v1/saying` (the free one: `{ "text": … }`) or the advanced endpoints.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Saying {
-    pub text: String,
-    pub source: String,
-    pub author: String,
-}
-
-fn text(v: &serde_json::Value) -> Option<String> {
-    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
-}
-
-/// Reads a saying whatever way the endpoint wraps it: `{text}`, `{content}`, or `{data:{item:{content}}}`.
-pub fn parse_saying(json: &str) -> Option<Saying> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    let item = v.get("data").and_then(|d| d.get("item")).unwrap_or(&v);
-    let body = ["text", "content", "hitokoto"].iter().find_map(|k| item.get(*k).and_then(text))?;
-    let field = |names: &[&str]| names.iter().find_map(|k| item.get(*k).and_then(text)).unwrap_or_default();
-    Some(Saying { text: body, source: field(&["source", "from"]), author: field(&["author", "from_who"]) })
-}
-
 /// What went wrong, from the body of a refused request: uAPI's own `message`, or the status alone.
 pub fn error_message(body: &str, status: u32) -> String {
     let msg = serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_owned));
@@ -107,12 +86,5 @@ mod tests {
         assert_eq!(error_message(r#"{"message":"invalid key"}"#, 401), "HTTP 401: invalid key");
         assert_eq!(error_message("not json", 500), "HTTP 500");
         assert_eq!(error_message(r#"{"message":" "}"#, 403), "HTTP 403");
-    }
-    #[test]
-    fn sayings_in_their_several_shapes() {
-        assert_eq!(parse_saying(r#"{"text":"Hello","source":"Book","author":"Ann"}"#), Some(Saying { text: "Hello".into(), source: "Book".into(), author: "Ann".into() }));
-        assert_eq!(parse_saying(r#"{"data":{"item":{"content":"Hi","from":"Web"}}}"#).unwrap().text, "Hi");
-        assert_eq!(parse_saying(r#"{"text":"  "}"#), None);
-        assert_eq!(parse_saying("not json"), None);
     }
 }

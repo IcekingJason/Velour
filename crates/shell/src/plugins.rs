@@ -2,7 +2,11 @@
 //!
 //! The host only knows `smooth_core::plug::Panel`: a title, chips, rows and a note. To add a module, write its
 //! `load` function and add one line to `PLUGINS`; nothing else in the shell has to know it exists.
-pub mod saying;
+//!
+//! **No module ships with the fork.** Content that comes from a service such as uAPI (a quote, a hot list, a picture
+//! of the day) is not built into the program: it belongs in a module somebody adds deliberately, with the uAPI client
+//! in `smooth_core::uapi` and `smooth_platform::uapi` (`[uapi] key` in the config). This registry is the place it
+//! plugs into.
 
 use smooth_core::plug::{Panel, Request, Tone};
 
@@ -11,7 +15,7 @@ pub struct Plugin {
     pub id: &'static str,
     /// Glyph shown beside its name.
     pub glyph: char,
-    /// First words that open it from Start, lowercase (CJK is its own case). The rest of the line is the request.
+    /// First words that open it from Start or Search, lowercase (CJK is its own case). The rest of the line is the request.
     pub triggers: &'static [&'static str],
     /// English key of its name.
     pub name: &'static str,
@@ -24,13 +28,14 @@ pub struct Plugin {
     pub load: fn(&Request, &str) -> Result<Panel, String>,
 }
 
-pub static PLUGINS: &[Plugin] = &[saying::PLUGIN];
+/// Nothing is built in; a module somebody adds is one line here.
+pub static PLUGINS: &[Plugin] = &[];
 
 pub fn by_id(id: &str) -> Option<&'static Plugin> {
     PLUGINS.iter().find(|p| p.id == id)
 }
 
-/// The module a line typed in Start asks for: the first word is one of its triggers.
+/// The module a line typed in Start or Search asks for: the first word is one of its triggers.
 /// `Some((plugin, rest))`, where `rest` is what follows the trigger word.
 pub fn trigger(typed: &str) -> Option<(&'static Plugin, String)> {
     let q = typed.trim();
@@ -51,19 +56,17 @@ pub fn load(id: &str, request: &Request, key: &str) -> Result<Panel, String> {
     }
 }
 
-/// A test that every module's words are there and its triggers make sense.
+/// Tests that the registry is empty on purpose and that words without a module open nothing.
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn triggers_take_the_first_word() {
-        let (p, rest) = trigger("一言").unwrap();
-        assert_eq!((p.id, rest.as_str()), ("saying", ""));
-        let (_, rest) = trigger("  hitokoto   something ").unwrap();
-        assert_eq!(rest, "something");
-        assert!(trigger("一言不发").is_none());
-        assert!(trigger("hello").is_none());
-        assert!(trigger("").is_none());
-        assert!(by_id("saying").is_some() && by_id("nope").is_none());
+    fn no_module_is_built_in() {
+        assert!(PLUGINS.is_empty());
+        assert!(by_id("saying").is_none() && by_id("hotboard").is_none());
+        for typed in ["一言", "hitokoto", "/一言", "热榜 微博", "hello", ""] {
+            assert!(trigger(typed).is_none(), "{typed}");
+        }
+        assert!(load("saying", &Request::default(), "").is_err());
     }
 }

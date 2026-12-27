@@ -99,6 +99,15 @@ const NEW_TEXTS = [
   { en: 'One quote to copy', zhCn: '一句话，可复制', zhTw: '一句話，可複製' },
   { en: 'Pinned apps, recents', zhCn: '固定应用与最近文件', zhTw: '固定應用程式與最近檔案' },
   { en: 'Wi-Fi, sound & more', zhCn: 'Wi-Fi、声音等', zhTw: 'Wi-Fi、聲音等' },
+  // SDUL calculator mode replacing the built-in quote module.
+  { en: 'Calculator', zhCn: '计算器', zhTw: '計算機' },
+  { en: '=2+2*3, sqrt(16)', zhCn: '=2+2*3, sqrt(16)', zhTw: '=2+2*3, sqrt(16)' },
+  { en: 'Everything & Windows index', zhCn: 'Everything 与 Windows 索引', zhTw: 'Everything 與 Windows 索引' },
+  {
+    en: 'Type “10 km to mi” or “100 c to f” to convert units; type “=2+2*3” to calculate.',
+    zhCn: '输入“10 km to mi”或“100 c to f”换算单位；输入“=2+2*3”直接计算。',
+    zhTw: '輸入「10 km to mi」或「100 c to f」換算單位；輸入「=2+2*3」直接計算。',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */
