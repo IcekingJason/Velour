@@ -1,10 +1,215 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
+use serde::{Deserialize, Serialize};
 use smooth_core::config::{Tile, TileKind};
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search, sites, units};
+
+/// What can be done again with a result kept in the Search history. Only repeatable actions are kept; a result whose
+/// action depends on a moment (opening a notification, ticking one to-do by its place) is not.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    #[default]
+    None,
+    Launch(String),
+    App(String),
+    Url(String),
+    Copy(String),
+    Shell(String),
+    Paste(u64),
+    Timer(i64),
+    Wifi(bool),
+    Bluetooth(bool),
+    Mute,
+    Focus,
+    Open(String),
+}
+
+fn quick_name(q: Quick) -> &'static str {
+    match q {
+        Quick::Main => "main",
+        Quick::Wifi => "wifi",
+        Quick::Bluetooth => "bluetooth",
+        Quick::Sound => "sound",
+        Quick::Power => "power",
+        Quick::Input => "input",
+        Quick::Color => "color",
+    }
+}
+fn quick_of(s: &str) -> Option<Quick> {
+    Some(match s {
+        "main" => Quick::Main,
+        "wifi" => Quick::Wifi,
+        "bluetooth" => Quick::Bluetooth,
+        "sound" => Quick::Sound,
+        "power" => Quick::Power,
+        "input" => Quick::Input,
+        "color" => Quick::Color,
+        _ => return None,
+    })
+}
+fn page_name(p: Page) -> &'static str {
+    match p {
+        Page::General => "general",
+        Page::Look => "look",
+        Page::Bar => "bar",
+        Page::Home => "home",
+        Page::Search => "search",
+        Page::Alerts => "alerts",
+        Page::Keys => "keys",
+        Page::Ai => "ai",
+        Page::Feeds => "feeds",
+        Page::Privacy => "privacy",
+        Page::About => "about",
+    }
+}
+fn page_of(s: &str) -> Option<Page> {
+    Page::ALL.into_iter().find(|p| page_name(*p) == s)
+}
+fn route_of(w: &What) -> Option<String> {
+    Some(match w {
+        What::Home => "home".into(),
+        What::Calendar => "calendar".into(),
+        What::Start => "start".into(),
+        What::Search => "search".into(),
+        What::Background => "background".into(),
+        What::Clips => "clips".into(),
+        What::Shot => "shot".into(),
+        What::Update => "update".into(),
+        What::Switcher => "switcher".into(),
+        What::Quick(q) => format!("quick:{}", quick_name(*q)),
+        What::Settings(p) => format!("settings:{}", page_name(*p)),
+        What::Weather => "weather".into(),
+        What::Plugin => "plugin".into(),
+        What::Shell => "shell".into(),
+        _ => return None,
+    })
+}
+fn what_of(route: &str) -> Option<What> {
+    // History from when pinned icons had a page of their own now opens the background apps panel.
+    if route == "quick:tray" {
+        return Some(What::Background);
+    }
+    if let Some(q) = route.strip_prefix("quick:") {
+        return Some(What::Quick(quick_of(q)?));
+    }
+    if let Some(p) = route.strip_prefix("settings:") {
+        return Some(What::Settings(page_of(p)?));
+    }
+    Some(match route {
+        "home" => What::Home,
+        "calendar" => What::Calendar,
+        "start" => What::Start,
+        "search" => What::Search,
+        "background" => What::Background,
+        "clips" => What::Clips,
+        "shot" => What::Shot,
+        "update" => What::Update,
+        "switcher" => What::Switcher,
+        "weather" => What::Weather,
+        "plugin" => What::Plugin,
+        "shell" => What::Shell,
+        _ => return None,
+    })
+}
+impl HistoryAction {
+    fn from_act(act: &Act) -> Self {
+        match act {
+            Act::Launch(id) => Self::Launch(id.clone()),
+            Act::App(id) => Self::App(id.clone()),
+            Act::Url(u) => Self::Url(u.clone()),
+            Act::Copy(s) => Self::Copy(s.clone()),
+            Act::Shell(s) => Self::Shell(s.clone()),
+            Act::Paste(id) => Self::Paste(*id),
+            Act::Timer(s) => Self::Timer(*s),
+            Act::Wifi(b) => Self::Wifi(*b),
+            Act::Bluetooth(b) => Self::Bluetooth(*b),
+            Act::Mute => Self::Mute,
+            Act::Focus => Self::Focus,
+            Act::Open(w) => match route_of(w) {
+                Some(r) => Self::Open(r),
+                None => Self::None,
+            },
+            _ => Self::None,
+        }
+    }
+    fn to_act(&self) -> Option<Act> {
+        Some(match self {
+            Self::None => return None,
+            Self::Launch(id) => Act::Launch(id.clone()),
+            Self::App(id) => Act::App(id.clone()),
+            Self::Url(u) => Act::Url(u.clone()),
+            Self::Copy(s) => Act::Copy(s.clone()),
+            Self::Shell(s) => Act::Shell(s.clone()),
+            Self::Paste(id) => Act::Paste(*id),
+            Self::Timer(s) => Act::Timer(*s),
+            Self::Wifi(b) => Act::Wifi(*b),
+            Self::Bluetooth(b) => Act::Bluetooth(*b),
+            Self::Mute => Act::Mute,
+            Self::Focus => Act::Focus,
+            Self::Open(r) => Act::Open(what_of(r)?),
+        })
+    }
+}
+
+/// One result that was applied from Search: what it looked like and how to do it again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sub: String,
+    pub kind: String,
+    pub icon: IconRef,
+    #[serde(default)]
+    pub tint: Tint,
+    pub action: HistoryAction,
+}
+impl HistoryItem {
+    pub fn from_hit(h: &Hit) -> Option<HistoryItem> {
+        let action = HistoryAction::from_act(&h.act);
+        (action != HistoryAction::None).then(|| HistoryItem { title: h.title.clone(), sub: h.sub.clone(), kind: h.kind.to_string(), icon: h.icon.clone(), tint: h.tint, action })
+    }
+    pub fn act(&self) -> Option<Act> {
+        self.action.to_act()
+    }
+}
+
+/// Puts `item` at the front of the applied-results history, dropping an earlier copy of the same title and kind and
+/// keeping at most [`smooth_core::search::HISTORY_MAX`] entries. Returns whether the list changed.
+pub fn remember(history: &mut Vec<HistoryItem>, item: HistoryItem) -> bool {
+    if item.action == HistoryAction::None || item.title.trim().is_empty() {
+        return false;
+    }
+    let before = history.clone();
+    history.retain(|x| !(x.title.eq_ignore_ascii_case(&item.title) && x.kind.eq_ignore_ascii_case(&item.kind)));
+    history.insert(0, item);
+    history.truncate(smooth_core::search::HISTORY_MAX);
+    *history != before
+}
+
+/// Cleans the history loaded from disk: drops entries that cannot be applied again or repeat an earlier one, and
+/// caps the length.
+pub fn tidy_history(history: &mut Vec<HistoryItem>) {
+    let mut out = Vec::with_capacity(history.len().min(smooth_core::search::HISTORY_MAX));
+    for mut item in history.drain(..) {
+        let title = item.title.trim().to_string();
+        if item.action == HistoryAction::None || title.is_empty() {
+            continue;
+        }
+        item.title = title;
+        if out.iter().any(|x: &HistoryItem| x.title.eq_ignore_ascii_case(&item.title) && x.kind.eq_ignore_ascii_case(&item.kind)) {
+            continue;
+        }
+        out.push(item);
+        if out.len() == smooth_core::search::HISTORY_MAX {
+            break;
+        }
+    }
+    *history = out;
+}
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -122,12 +327,12 @@ pub fn pins_changed(st: &mut State) {
         .map(|h| match &h.act {
             Act::Launch(id) => Some(with_app(st, id).concat()),
             Act::Url(u) if search::as_url(u).is_some() => {
-                let t = Tile { kind: TileKind::Web, target: u.clone(), alias: String::new(), name: String::new() };
+                let t = Tile { kind: TileKind::Web, target: u.clone(), alias: String::new(), name: String::new(), items: Vec::new() };
                 Some(vec![pin_start(st, t)])
             }
             _ => match &h.icon {
                 IconRef::File(p) => {
-                    let t = Tile { kind: TileKind::File, target: p.clone(), alias: String::new(), name: h.title.clone() };
+                    let t = Tile { kind: TileKind::File, target: p.clone(), alias: String::new(), name: h.title.clone(), items: Vec::new() };
                     Some(vec![pin_start(st, t)])
                 }
                 _ => None,
@@ -141,7 +346,7 @@ pub fn pins_changed(st: &mut State) {
 pub fn file_hit(st: &State, f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
-    let tile = Tile { kind: TileKind::File, target: f.path.clone(), alias: String::new(), name: f.name.clone() };
+    let tile = Tile { kind: TileKind::File, target: f.path.clone(), alias: String::new(), name: f.name.clone(), items: Vec::new() };
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone())), pin_start(st, tile)];
     h
 }
@@ -397,7 +602,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     // Web searches the user set up: `gh rust`, `哔哩哔哩 原神`. Nothing is built in; the list is in Settings.
     if let Some((name, url)) = search::engine(q, &st.cfg.search.engines) {
         let title = format!("{}: {}", name, words[1..].join(" "));
-        v.push(hit(&title, &sites::host_of(&url), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+        let icon = IconRef::Site(url.clone());
+        v.push(hit(&title, &sites::host_of(&url), icon, tr("Web"), Act::Url(url), 950));
     }
     // Trigger aliases of the quick-launch tiles: `@rs` (or just `rs`) puts the tile first.
     let qn = q.to_lowercase();
@@ -405,6 +611,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let bare = qn.trim_start_matches(['@', '＠']);
     if !bare.is_empty() {
         for t in crate::views::start::tiles(st) {
+            if t.kind == TileKind::Folder {
+                continue;
+            }
             let alias = crate::views::start::tidy_alias(&t.alias);
             if alias.is_empty() {
                 continue;
@@ -428,7 +637,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 14] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -437,6 +646,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
         ("Focus", g::FOCUS, Act::Focus),
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
+        ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
@@ -478,18 +688,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     for (i, score) in matched {
         let s = &sites::SITES[i];
         let host = sites::host_of(s.url);
-        let mut h = hit(s.name, &host, IconRef::Glyph(g::GLOBE), tr("Site"), Act::Url(s.url.into()), score);
-        let tile = Tile { kind: TileKind::Site, target: s.url.into(), alias: String::new(), name: s.name.into() };
+        let mut h = hit(s.name, &host, IconRef::Site(s.url.into()), tr("Site"), Act::Url(s.url.into()), score);
+        let tile = Tile { kind: TileKind::Site, target: s.url.into(), alias: String::new(), name: s.name.into(), items: Vec::new() };
         h.more = vec![pin_start(st, tile), (g::COPY, tr("Copy the link"), Act::Copy(s.url.into()))];
         v.push(h);
     }
     if let Some(u) = url.filter(|_| !same_as_site) {
-        let mut h = hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u.clone()), 940);
-        h.more = vec![pin_start(st, Tile { kind: TileKind::Web, target: u, alias: String::new(), name: String::new() })];
+        let mut h = hit(q, tr("Open in the browser"), IconRef::Site(u.clone()), tr("Web"), Act::Url(u.clone()), 940);
+        h.more = vec![pin_start(st, Tile { kind: TileKind::Web, target: u, alias: String::new(), name: String::new(), items: Vec::new() })];
         v.push(h);
     }
     let e = st.cfg.search.engine;
-    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    let target = e.url(q);
+    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Site(target.clone()), tr("Web"), Act::Url(target), 40));
     sort(&mut v);
     v
 }
@@ -559,7 +770,7 @@ mod tests {
     #[test]
     fn an_alias_brings_its_tile_first() {
         let mut st = state();
-        with_tile(&mut st, Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "rs".into(), name: "GitHub".into() });
+        with_tile(&mut st, Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "rs".into(), name: "GitHub".into(), items: Vec::new() });
         assert_eq!(results(&st, "@rs")[0].title, "GitHub");
         assert_eq!(results(&st, "@rs")[0].kind, "Pinned");
         assert_eq!(results(&st, "rs")[0].title, "GitHub");
@@ -568,7 +779,7 @@ mod tests {
         // Without the `@`, one letter is not enough to take over the list.
         assert!(!results(&st, "r").iter().any(|h| h.kind == "Pinned"));
         // An app tile launches the app.
-        with_tile(&mut st, Tile { kind: TileKind::App, target: "notepad".into(), alias: "np".into(), name: String::new() });
+        with_tile(&mut st, Tile { kind: TileKind::App, target: "notepad".into(), alias: "np".into(), name: String::new(), items: Vec::new() });
         assert!(matches!(results(&st, "@np")[0].act, Act::Launch(ref id) if id == "notepad"));
         assert_eq!(results(&st, "@np")[0].title, "Notepad");
     }
@@ -603,12 +814,14 @@ mod tests {
         let f = smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false };
         let h = file_hit(&st, &f);
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::TilePin(t) if t.kind == TileKind::File && t.target == r"C:\notes.txt")));
-        with_tile(&mut st, Tile { kind: TileKind::File, target: r"C:\notes.txt".into(), alias: String::new(), name: "notes.txt".into() });
+        with_tile(&mut st, Tile { kind: TileKind::File, target: r"C:\notes.txt".into(), alias: String::new(), name: "notes.txt".into(), items: Vec::new() });
         let h = file_hit(&st, &f);
         assert!(h.more.iter().any(|m| m.1 == "Unpin from Start"));
         // A site row can be pinned too, and the row of the generic address is not shown beside it.
         let site = results(&st, "gh").into_iter().find(|h| h.kind == "Site").unwrap();
         assert!(site.more.iter().any(|m| matches!(&m.2, Act::TilePin(t) if t.kind == TileKind::Site && t.target == "https://github.com")));
+        // Website rows ask for the site's favicon instead of a shared globe glyph.
+        assert!(matches!(site.icon, IconRef::Site(ref u) if u == "https://github.com"));
     }
     #[test]
     fn the_calculator_answers_the_equal_sign() {
@@ -750,6 +963,33 @@ mod tests {
         assert_eq!(results(&st, "gh")[0].title, "GitHub");
         // And a word that is not a keyword searches the default engine.
         assert!(results(&st, "git rust").iter().any(|h| h.kind == "Web" && h.title == "git rust"));
+    }
+    #[test]
+    fn search_history_keeps_the_applied_items_not_the_query() {
+        let mut h = Vec::new();
+        let app = hit("Notepad", "", IconRef::Glyph(g::FILE), tr("App"), Act::Launch("notepad".into()), 0);
+        assert!(remember(&mut h, HistoryItem::from_hit(&app).unwrap()));
+        assert_eq!(h[0].title, "Notepad");
+        assert!(matches!(h[0].act(), Some(Act::Launch(id)) if id == "notepad"));
+        // The same item again is already first; different results get their own entries.
+        assert!(!remember(&mut h, HistoryItem::from_hit(&app).unwrap()));
+        let web = hit("GitHub: rust", "github.com", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url("https://github.com/search?q=rust".into()), 0);
+        assert!(remember(&mut h, HistoryItem::from_hit(&web).unwrap()));
+        assert_eq!(h.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), ["GitHub: rust", "Notepad"]);
+        // Panel opens keep their route; actions without a repeatable meaning are not recorded.
+        let quick = hit("Quick settings", "", IconRef::Glyph(g::SETTINGS), tr("Command"), Act::Open(What::Quick(Quick::Main)), 0);
+        assert!(matches!(HistoryItem::from_hit(&quick).unwrap().act(), Some(Act::Open(What::Quick(Quick::Main)))));
+        let none = hit("Nothing", "", IconRef::Glyph(g::FILE), tr("App"), Act::None, 0);
+        assert!(HistoryItem::from_hit(&none).is_none());
+        // The list is capped at 50.
+        for i in 0..60 {
+            let x = hit(&format!("App {i}"), "", IconRef::Glyph(g::FILE), tr("App"), Act::Launch(format!("a{i}")), 0);
+            remember(&mut h, HistoryItem::from_hit(&x).unwrap());
+        }
+        assert_eq!(h.len(), smooth_core::search::HISTORY_MAX);
+        assert_eq!(h[0].title, "App 59");
+        tidy_history(&mut h);
+        assert_eq!(h.len(), 50);
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

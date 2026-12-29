@@ -33,7 +33,7 @@ impl FileIndexer for Arke {
     fn name(&self) -> &'static str {
         "Arke"
     }
-    /// Whether `arke.exe` is somewhere we look: `ARKE_EXE`, beside Smooth, the usual install folders, `PATH`.
+    /// Whether `arke.exe` is somewhere we look: `ARKE_EXE`, beside Velour, the usual install folders, `PATH`.
     /// Whether Arke is running with its computer index on is only known when a query is sent.
     fn available(&self) -> bool {
         exe().is_some()

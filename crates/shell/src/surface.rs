@@ -1,9 +1,9 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, State, What};
+use crate::state::{Field, State, TileDrop, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{ease, fade, go, put, scale, span, ui_color, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -88,7 +88,8 @@ impl Body {
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
-        host.Children()?.InsertAtTop(&clip)?;
+        // Under the chrome, so a card drawn over the list (Start's quick navigation) stays on top of it.
+        host.Children()?.InsertAtBottom(&clip)?;
         Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
@@ -247,6 +248,301 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// Start's letter quick navigation, floating above the page while its content gives way.
+struct NavView {
+    root: ContainerVisual,
+}
+
+/// A letter coming forward into place: larger and clear, settling to its size in `time` after `delay`.
+fn enter(v: &Visual, scale_from: f32, opacity_from: f32, opacity_to: f32, time: Duration, delay: Duration) -> Result<()> {
+    let c = v.Compositor()?;
+    if time.is_zero() {
+        v.SetOpacity(opacity_to)?;
+        v.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+        return Ok(());
+    }
+    let e = ease(&c)?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    if !delay.is_zero() {
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    a.InsertKeyFrame(0.0, opacity_from)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, opacity_to, &e)?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Opacity"), &a)?;
+    let s = c.CreateScalarKeyFrameAnimation()?;
+    if !delay.is_zero() {
+        s.SetDelayTime(span(delay))?;
+        s.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+    }
+    s.InsertKeyFrame(0.0, scale_from)?;
+    s.InsertKeyFrameWithEasingFunction(1.0, 1.0, &e)?;
+    s.SetDuration(span(time))?;
+    v.StartAnimation(h!("Scale.X"), &s)?;
+    v.StartAnimation(h!("Scale.Y"), &s)
+}
+
+/// A short horizontal slide for the Start page swap.
+fn slide_x(v: &impl Interface, from: f32, to: f32, time: Duration) -> Result<()> {
+    if time.is_zero() || from == to {
+        return Ok(());
+    }
+    let v: Visual = v.cast()?;
+    let c = v.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, from)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Offset.X"), &a)
+}
+
+/// One tile painted into its own layer while Start's quick-launch grid is dragged.
+struct DragItem {
+    wrap: ContainerVisual,
+    layer: Layer,
+    tile: smooth_core::config::Tile,
+}
+
+/// The compositor layers of a dragged quick-launch grid: each tile follows the pointer or its slot on transforms,
+/// the drop hint line grows and glides between gaps, and neighbours lean away from the line on a quick spring.
+struct DragView {
+    host: ContainerVisual,
+    items: Vec<DragItem>,
+    line: SpriteVisual,
+    mark: Frame,
+    line_on: bool,
+    line_vertical: bool,
+    over: Option<TileDrop>,
+    settle: bool,
+    /// Last target of each tile: left, top (physical pixels) and scale.
+    last: Vec<(f32, f32, f32)>,
+}
+
+fn paint_tile_layer(l: &Layer, cx: &Cx, st: &State, tile: &smooth_core::config::Tile, cw: f32, k: f32) -> Result<()> {
+    let more = 1.25;
+    l.paint(cw, crate::views::start::TILE, k * more, |p| {
+        let ui = Ui::new(p, st, cx.ctx);
+        let a = ui.p.area();
+        crate::views::start::paint_tile_visual(&ui, a, tile);
+    })?;
+    l.stretch()?;
+    l.visual.SetSize(Vector2 { X: cw * k, Y: crate::views::start::TILE * k })?;
+    Ok(())
+}
+
+impl DragView {
+    #[allow(clippy::too_many_arguments)]
+    fn create(cx: &Cx, st: &State, d: &crate::state::TileDrag, content_w: f32, origin: (f32, f32), page_size: (f32, f32), root: &ContainerVisual) -> Result<DragView> {
+        let c = &cx.gfx.compositor;
+        let k = cx.scale;
+        let cw = content_w / crate::views::start::COLS as f32;
+        let host = c.CreateContainerVisual()?;
+        let mut items = Vec::with_capacity(d.tiles.len());
+        for (i, tile) in d.tiles.iter().enumerate() {
+            let wrap = c.CreateContainerVisual()?;
+            wrap.SetSize(Vector2 { X: cw * k, Y: crate::views::start::TILE * k })?;
+            wrap.SetCenterPoint(Vector3 { X: cw * k / 2.0, Y: crate::views::start::TILE * k / 2.0, Z: 0.0 })?;
+            let l = cx.gfx.layer()?;
+            paint_tile_layer(&l, cx, st, tile, cw, k)?;
+            if i == d.from {
+                // The picked tile is raised off the list with a soft shadow, so it never hides where it will land.
+                let sh = c.CreateDropShadow()?;
+                sh.SetMask(l.brush())?;
+                sh.SetBlurRadius(20.0 * k)?;
+                sh.SetOffset(Vector3 { X: 0.0, Y: 6.0 * k, Z: 0.0 })?;
+                sh.SetOpacity(0.42)?;
+                l.visual.SetShadow(&sh)?;
+            }
+            wrap.Children()?.InsertAtTop(&l.visual)?;
+            let r = crate::views::start::slot_rect(content_w, i);
+            wrap.SetOffset(Vector3 { X: ((r.x + origin.0) * k).round(), Y: ((r.y + origin.1) * k).round(), Z: 0.0 })?;
+            wrap.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+            host.Children()?.InsertAtBottom(&wrap)?;
+            items.push(DragItem { wrap, layer: l, tile: tile.clone() });
+        }
+        if let Some(dragged) = items.get(d.from) {
+            host.Children()?.Remove(&dragged.wrap)?;
+            host.Children()?.InsertAtTop(&dragged.wrap)?;
+        }
+        let line = c.CreateSpriteVisual()?;
+        line.SetBrush(&c.CreateColorBrushWithColor(ui_color(st.pal.text.alpha(0.15)))?)?;
+        line.SetOpacity(0.0)?;
+        host.Children()?.InsertAtTop(&line)?;
+        // Outline around the tile or folder a dragged tile would merge into; it lives in page coordinates too.
+        let mark = Frame::new(cx.gfx, page_size, (2.0 * k).round(), st.pal.accent)?;
+        host.Children()?.InsertAtTop(&mark.visual)?;
+        // Above the chrome and the scrolled list, so the raised tile is never cut off by the header or the footer.
+        root.Children()?.InsertAtTop(&host)?;
+        let n = d.tiles.len();
+        Ok(DragView { host, items, line, mark, line_on: false, line_vertical: true, over: None, settle: false, last: vec![(f32::NAN, f32::NAN, f32::NAN); n] })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync(&mut self, cx: &Cx, st: &State, d: &crate::state::TileDrag, content_w: f32, origin: (f32, f32), repaint: bool) -> Result<()> {
+        let k = cx.scale;
+        let cw = content_w / crate::views::start::COLS as f32;
+        let n = d.tiles.len();
+        if self.items.len() != n {
+            return Ok(());
+        }
+        if repaint {
+            for it in &self.items {
+                paint_tile_layer(&it.layer, cx, st, &it.tile, cw, k)?;
+            }
+        }
+        let reduced = cx.motion.reduced;
+        let settle = d.settling;
+        let over_changed = self.over != d.over || self.settle != settle;
+        let spring_order = cx.motion.reorder();
+        let spring_lift = cx.motion.lift();
+
+        let gap = match d.over {
+            Some(TileDrop::Gap(gk)) if gk != d.from && !settle => crate::views::start::gap_line(&d.tiles, d.from, gk, content_w).map(|(r, v)| (r, v, gk)),
+            _ => None,
+        };
+        let merge_target = match d.over {
+            Some(TileDrop::Merge(t)) if !settle => Some(t),
+            _ => None,
+        };
+
+        let mut targets: Vec<(f32, f32, f32, Duration)> = vec![(0.0, 0.0, 1.0, Duration::ZERO); n];
+        if settle {
+            let merge = match d.over {
+                Some(TileDrop::Merge(t)) if d.result.is_some() && !d.cancel => Some(t),
+                _ => None,
+            };
+            let kk = match d.over {
+                Some(TileDrop::Gap(kk)) if d.result.is_some() && !d.cancel => kk.min(n.saturating_sub(1)),
+                _ => d.from,
+            };
+            for (i, target) in targets.iter_mut().enumerate() {
+                if let Some(merge_idx) = merge {
+                    if i == d.from {
+                        let j = if merge_idx < d.from { merge_idx } else { merge_idx.saturating_sub(1) };
+                        let r = crate::views::start::slot_rect(content_w, j);
+                        *target = ((r.x + origin.0) * k, (r.y + origin.1) * k, 0.3, Duration::ZERO);
+                    } else {
+                        let j = if i < d.from { i } else { i - 1 };
+                        let r = crate::views::start::slot_rect(content_w, j);
+                        *target = ((r.x + origin.0) * k, (r.y + origin.1) * k, 1.0, Duration::ZERO);
+                    }
+                } else {
+                    let final_idx = if d.cancel || d.result.is_none() {
+                        i
+                    } else if i == d.from {
+                        kk
+                    } else {
+                        let j = if i < d.from { i } else { i - 1 };
+                        if j < kk {
+                            j
+                        } else {
+                            j + 1
+                        }
+                    };
+                    let r = crate::views::start::slot_rect(content_w, final_idx.min(n.saturating_sub(1)));
+                    *target = ((r.x + origin.0) * k, (r.y + origin.1) * k, 1.0, Duration::ZERO);
+                }
+            }
+        } else {
+            let lift = if reduced { 1.0 } else { 1.06 };
+            for (i, target) in targets.iter_mut().enumerate() {
+                if i == d.from {
+                    *target = ((d.pointer.0 - d.grip.0 + origin.0) * k, (d.pointer.1 - d.grip.1 + origin.1) * k, lift, Duration::ZERO);
+                } else {
+                    let j = if i < d.from { i } else { i - 1 };
+                    let r = crate::views::start::slot_rect(content_w, j);
+                    let (mut dx, mut dy, mut delay) = (0.0, 0.0, Duration::ZERO);
+                    if let Some((_, vertical, gk)) = gap {
+                        if !reduced {
+                            let (rx, ry, ms) = crate::views::start::ripple(j, gk, vertical);
+                            dx = rx;
+                            dy = ry;
+                            delay = Duration::from_millis(ms);
+                        }
+                    }
+                    *target = ((r.x + dx + origin.0) * k, (r.y + dy + origin.1) * k, 1.0, delay);
+                }
+            }
+        }
+
+        let (last, items) = (&mut self.last, &self.items);
+        for (i, (target, (slot, it))) in targets.iter().zip(last.iter_mut().zip(items.iter())).enumerate() {
+            let (tx, ty, ts, delay) = *target;
+            let old = *slot;
+            let pos_changed = old.0.is_nan() || old.1.is_nan() || (old.0 - tx).abs() > 0.01 || (old.1 - ty).abs() > 0.01;
+            let scale_changed = old.2.is_nan() || (old.2 - ts).abs() > 0.001;
+            if pos_changed {
+                if !settle && i == d.from {
+                    // The picked tile follows the pointer one to one.
+                    glide(&it.wrap, tx, ty, None)?;
+                } else {
+                    let spring = spring_order;
+                    let after = if settle || !over_changed { Duration::ZERO } else { delay };
+                    go(&it.wrap, h!("Offset.X"), None, tx, spring, after)?;
+                    go(&it.wrap, h!("Offset.Y"), None, ty, spring, after)?;
+                }
+            }
+            if scale_changed {
+                let spring = if !settle && i == d.from { spring_lift } else { spring_order };
+                go(&it.wrap, h!("Scale.X"), None, ts, spring, Duration::ZERO)?;
+                go(&it.wrap, h!("Scale.Y"), None, ts, spring, Duration::ZERO)?;
+            }
+            *slot = (tx, ty, ts);
+        }
+
+        // Drop hint: a faint thin line in the gap; it grows from its middle when it appears and glides to each gap.
+        match gap {
+            Some((lr, vertical, _)) => {
+                let pr = px(lr.offset(origin.0, origin.1), k);
+                let fresh = !self.line_on || self.line_vertical != vertical;
+                if fresh {
+                    self.line.SetSize(Vector2 { X: pr.w.max(1.0), Y: pr.h.max(1.0) })?;
+                    self.line.SetOffset(Vector3 { X: pr.x.round(), Y: pr.y.round(), Z: 0.0 })?;
+                    self.line.SetCenterPoint(Vector3 { X: pr.w / 2.0, Y: pr.h / 2.0, Z: 0.0 })?;
+                    put(&self.line, h!("Opacity"), 1.0)?;
+                    self.line.SetScale(Vector3 { X: if vertical { 1.0 } else { 0.0 }, Y: if vertical { 0.0 } else { 1.0 }, Z: 1.0 })?;
+                    if vertical {
+                        go(&self.line, h!("Scale.Y"), Some(0.0), 1.0, spring_order, Duration::ZERO)?;
+                    } else {
+                        go(&self.line, h!("Scale.X"), Some(0.0), 1.0, spring_order, Duration::ZERO)?;
+                    }
+                } else {
+                    let spring = if reduced { None } else { cx.motion.follow() };
+                    glide(&self.line, pr.x.round(), pr.y.round(), spring)?;
+                }
+                self.line_vertical = vertical;
+                self.line_on = true;
+            }
+            None => {
+                if self.line_on {
+                    self.line_on = false;
+                    let time = if reduced { Duration::ZERO } else { cx.motion.popover().mul_f32(0.6) };
+                    fade(&self.line, None, 0.0, time, Duration::ZERO)?;
+                }
+            }
+        }
+
+        // Merge hint: an outline around the tile or folder the dragged tile would join.
+        match merge_target {
+            Some(target) => {
+                let j = if target < d.from { target } else { target.saturating_sub(1) };
+                let r = crate::views::start::slot_rect(content_w, j);
+                let pr = px(r.offset(origin.0, origin.1).inset(3.0, 3.0), k);
+                let spring = if reduced { None } else { cx.motion.follow() };
+                self.mark.go(pr, 15.0 * k, spring, if reduced { Duration::ZERO } else { cx.motion.popover().mul_f32(0.6) })?;
+            }
+            None => {
+                let time = if reduced { Duration::ZERO } else { cx.motion.popover().mul_f32(0.6) };
+                self.mark.hide(time)?;
+            }
+        }
+        self.over = d.over;
+        self.settle = settle;
+        Ok(())
+    }
+}
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
@@ -262,6 +558,9 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
+    nav: Option<NavView>,
+    nav_on: bool,
+    drag: Option<DragView>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -291,6 +590,9 @@ impl Page {
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
+            nav: None,
+            nav_on: false,
+            drag: None,
             gone: vec![],
             turned: false,
             held: None,
@@ -305,16 +607,21 @@ impl Page {
     }
 
     /// The list that was there fades out under the new one, then goes.
-    fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
+    fn retire(&mut self, cx: &Cx, old: Body, slide: f32) -> Result<()> {
         let out = cx.motion.content_out();
+        if slide != 0.0 && !out.is_zero() {
+            let x = px(old.area, cx.scale).x;
+            slide_x(&old.clip, x, x - slide * 28.0 * cx.scale, out)?;
+        }
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
     }
 
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
-    /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
-    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+    /// chrome, so the list cross-fades and starts at its top, however alike the two lists are. `slide`: direction of a
+    /// short horizontal slide for the swap (Start's Pinned / All apps pages).
+    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool, slide: f32) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
@@ -338,13 +645,21 @@ impl Page {
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                    self.clear_drag();
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
                         b.scroll = 0.0;
-                        fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        let time = cx.motion.content_in();
+                        if slide != 0.0 && !time.is_zero() {
+                            let p = px(area, k);
+                            let x0 = p.x + slide * 28.0 * k;
+                            b.clip.SetOffset(Vector3 { X: x0, Y: p.y, Z: 0.0 })?;
+                            slide_x(&b.clip, x0, p.x, time)?;
+                        }
+                        fade(&b.clip, Some(0.0), 1.0, time, Duration::ZERO)?;
                         if let Some(old) = was {
-                            self.retire(cx, old)?;
+                            self.retire(cx, old, slide)?;
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
@@ -358,19 +673,133 @@ impl Page {
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
             }
             None => {
+                self.clear_drag();
                 if let Some(b) = self.body.take() {
                     if swap {
-                        self.retire(cx, b)?;
+                        self.retire(cx, b, 0.0)?;
                     } else {
                         self.drop_part(&b.clip);
                     }
                 }
             }
         }
+        self.sync_tile_drag(cx, w, true)?;
+        self.sync_nav(cx, w)?;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the dragged-grid compositor layers are showing on this page.
+    pub(crate) fn has_drag(&self) -> bool {
+        self.drag.is_some()
+    }
+    fn clear_drag(&mut self) {
+        if let Some(v) = self.drag.take() {
+            let _ = self.root.Children().and_then(|c| c.Remove(&v.host));
+        }
+    }
+    /// Keep the dragged quick-launch grid in step with the state: create its layers, move tiles on transforms, update
+    /// the drop hint line. `repaint`: tiles' pictures may need painting again (icons arrived).
+    pub(crate) fn sync_tile_drag(&mut self, cx: &Cx, w: &What, repaint: bool) -> Result<()> {
+        let st = cx.st;
+        let want = matches!(w, What::Start) && st.tile_drag.is_some() && self.body.is_some();
+        if !want {
+            self.clear_drag();
+            return Ok(());
+        }
+        let Some(d) = st.tile_drag.as_ref() else { return Ok(()) };
+        let Some(body) = self.body.as_ref() else { return Ok(()) };
+        let (content_w, origin) = (body.area.w, (body.area.x, body.area.y - body.scroll));
+        if self.drag.is_none() || self.drag.as_ref().is_some_and(|v| v.items.len() != d.tiles.len()) {
+            self.clear_drag();
+            let page_size = (self.size.w, self.size.h);
+            let root = self.root.clone();
+            let view = DragView::create(cx, st, d, content_w, origin, page_size, &root)?;
+            self.drag = Some(view);
+        }
+        if let Some(v) = self.drag.as_mut() {
+            v.sync(cx, st, d, content_w, origin, repaint)?;
+        }
+        Ok(())
+    }
+
+    /// Start's letter quick navigation: the page content fades and shrinks into the glass while the letters float in
+    /// one after another from just in front of it.
+    fn sync_nav(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        let want = matches!(w, What::Start) && cx.st.start_nav && self.out.body.is_some();
+        if want && !self.nav_on {
+            self.nav_on = true;
+            self.dim_page(cx, true)?;
+            let (area, _) = self.out.body.unwrap();
+            let items = crate::views::start::nav_items(cx.st, area);
+            let k = cx.scale;
+            let root = cx.gfx.compositor.CreateContainerVisual()?;
+            for (i, item) in items.iter().enumerate() {
+                let cell = px(item.cell, k);
+                let l = cx.gfx.layer()?;
+                let more = 1.35;
+                l.paint(item.cell.w.max(1.0), item.cell.h.max(1.0), k * more, |p| {
+                    crate::views::start::paint_nav_item(p, &cx.st.pal, item, p.area());
+                })?;
+                l.stretch()?;
+                l.visual.SetSize(Vector2 { X: cell.w, Y: cell.h })?;
+                l.visual.SetOffset(Vector3 { X: cell.x, Y: cell.y, Z: 0.0 })?;
+                l.visual.SetCenterPoint(Vector3 { X: cell.w / 2.0, Y: cell.h / 2.0, Z: 0.0 })?;
+                l.visual.SetOpacity(0.0)?;
+                l.visual.SetScale(Vector3 { X: 1.35, Y: 1.35, Z: 1.0 })?;
+                root.Children()?.InsertAtTop(&l.visual)?;
+                let delay = if cx.motion.reduced { Duration::ZERO } else { Duration::from_millis((i as u64 * 8).min(160)) };
+                let time = if cx.motion.reduced { Duration::ZERO } else { Duration::from_millis(220) };
+                let v: Visual = l.visual.cast()?;
+                enter(&v, 1.35, 0.0, 1.0, time, delay)?;
+            }
+            self.above.Children()?.InsertAtBottom(&root)?;
+            self.nav = Some(NavView { root });
+        } else if !want && self.nav_on {
+            self.nav_on = false;
+            self.dim_page(cx, false)?;
+            if let Some(nav) = self.nav.take() {
+                let time = if cx.motion.reduced { Duration::ZERO } else { Duration::from_millis(120) };
+                let v: Visual = nav.root.cast()?;
+                if time.is_zero() {
+                    let _ = self.above.Children()?.Remove(&nav.root);
+                } else {
+                    fade(&v, None, 0.0, time, Duration::ZERO)?;
+                    self.gone.push((self.above.clone(), v, Instant::now() + time));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fade and shrink the page content under Start's letter navigation, and bring it back afterwards.
+    fn dim_page(&self, cx: &Cx, on: bool) -> Result<()> {
+        let v: Visual = self.root.cast()?;
+        let c = &cx.gfx.compositor;
+        v.SetCenterPoint(Vector3 { X: self.size.w / 2.0, Y: self.size.h / 2.0, Z: 0.0 })?;
+        let (of, ot, sf, st) = if on { (1.0, 0.0, 1.0, 0.90) } else { (0.0, 1.0, 0.90, 1.0) };
+        let time = if cx.motion.reduced { Duration::ZERO } else { Duration::from_millis(if on { 230 } else { 190 }) };
+        if time.is_zero() {
+            put(&v, h!("Opacity"), ot)?;
+            put(&v, h!("Scale.X"), st)?;
+            put(&v, h!("Scale.Y"), st)?;
+        } else {
+            let e = ease(c)?;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, of)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, ot, &e)?;
+            a.SetDuration(span(time))?;
+            v.StartAnimation(h!("Opacity"), &a)?;
+            let s = c.CreateScalarKeyFrameAnimation()?;
+            s.InsertKeyFrame(0.0, sf)?;
+            s.InsertKeyFrameWithEasingFunction(1.0, st, &e)?;
+            s.SetDuration(span(time))?;
+            v.StartAnimation(h!("Scale.X"), &s)?;
+            v.StartAnimation(h!("Scale.Y"), &s)?;
         }
         Ok(())
     }
@@ -631,13 +1060,14 @@ impl Page {
         self.wave.is_some()
     }
 
-    /// What is at a point of the page. Later spots lie on top of earlier ones.
+    /// What is at a point of the page. Later spots lie on top of earlier ones; the chrome is above the scrolled list.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
-        if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
-            let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
+        if let Some(i) = self.out.spots.iter().rposition(|s| s.r.contains(x, y)) {
+            return Some(Place::Chrome(i));
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
+        let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
+        b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -775,6 +1205,14 @@ impl Page {
             None => Ok(false),
         }
     }
+    /// Scroll straight to a place in the scrolled list (in interface units from its top).
+    pub fn scroll_to(&mut self, cx: &Cx, w: &What, to: f32) -> Result<()> {
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        match self.body.as_mut() {
+            Some(b) => b.go(cx, w, to, spring),
+            None => Ok(()),
+        }
+    }
     /// Whether the page has a list that can scroll.
     pub fn scrollable(&self) -> bool {
         self.body.as_ref().is_some_and(|b| b.limit() > 0.0)
@@ -830,7 +1268,7 @@ impl Surface {
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
-        s.page.paint(cx, &s.glass, what, r, false)?;
+        s.page.paint(cx, &s.glass, what, r, false, 0.0)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
@@ -847,10 +1285,19 @@ impl Surface {
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
-            // The chrome is painted again where it stands; only the list cross-fades.
+            // The chrome is painted again where it stands; only the list cross-fades. Start's two pages also slide.
+            let slide = if matches!(what, What::Start) {
+                match (self.key.content(), key.content()) {
+                    ("Home", "Apps") | ("Home", "Recent") | ("Recent", "Apps") => 1.0,
+                    ("Apps", "Home") | ("Recent", "Home") | ("Apps", "Recent") => -1.0,
+                    _ => 0.0,
+                }
+            } else {
+                0.0
+            };
             self.key = key;
             self.swapped = true;
-            self.page.paint(cx, &self.glass, what, r, true)?;
+            self.page.paint(cx, &self.glass, what, r, true, slide)?;
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
@@ -865,7 +1312,7 @@ impl Surface {
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
-            next.paint(cx, &self.glass, what, r, false)?;
+            next.paint(cx, &self.glass, what, r, false, 0.0)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
@@ -880,7 +1327,7 @@ impl Surface {
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            self.page.paint(cx, &self.glass, what, r, false, 0.0)?;
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
@@ -892,12 +1339,20 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        next.paint(cx, &self.glass, &self.what, self.rect, false, 0.0)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
+    }
+    pub fn content_width(&self) -> Option<f32> {
+        self.page.body.as_ref().map(|b| b.area.w)
+    }
+    /// A point of the page in the scrolled body's content units, or `None` when the body is not there.
+    pub fn content_point(&self, lx: f32, ly: f32) -> Option<(f32, f32)> {
+        let b = self.page.body.as_ref()?;
+        Some((lx - b.area.x, ly - b.area.y + b.scroll))
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {

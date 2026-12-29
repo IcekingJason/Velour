@@ -87,7 +87,7 @@ pub fn request(method: &str, url: &str, send: &[(&str, &str)], body: Option<&[u8
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
-        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let agent = HSTRING::from(concat!("Velour/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, timeout_ms as i32, timeout_ms as i32, timeout_ms as i32, receive_ms as i32)?;
         // No compression: with it, reading fails on some machines, and the documents are small.

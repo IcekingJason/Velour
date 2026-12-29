@@ -24,9 +24,16 @@ const FOOT: f32 = 22.0;
 pub const TILE_COLS: usize = 3;
 const TILE_H: f32 = 96.0;
 const TILE_GAP: f32 = 8.0;
-const EMPTY_H: f32 = 4.0 * TILE_H + 3.0 * TILE_GAP;
-/// How much taller the chosen row grows when it has more to offer: a preview and its actions, inline.
+const HIST_GAP: f32 = 14.0;
+const HIST_HEAD: f32 = 24.0;
+const HIST_ROW: f32 = 34.0;
+const HIST_SEP: f32 = 6.0;
+const HIST_COLS: usize = 2;
+/// How much taller the chosen row grows when it has more to offer: its actions inline.
 const DRAWER: f32 = 46.0;
+/// The chosen row of a previewable picture: a large preview inside its card, with its actions below.
+const PREVIEW_H: f32 = 132.0;
+const PREVIEW_DRAWER: f32 = 174.0;
 
 fn query(st: &State) -> &str {
     st.draft(Field::Search).trim()
@@ -59,10 +66,32 @@ pub fn mode(st: &State) -> Mode {
     }
 }
 
-/// How much taller the chosen row is than the others: a drawer with its preview and actions, when it has them.
-fn drawer(st: &State) -> f32 {
-    if !query(st).is_empty() && st.results.get(st.selected).is_some_and(|h| !h.more.is_empty()) {
+/// Whether a path names a picture whose contents can stand as a preview.
+fn image_file(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "ico" | "tif" | "tiff"))
+}
+/// The key of a large preview for a row that stands for a picture: a copied picture (`preview:`) or a picture file.
+pub(crate) fn preview_key(h: &Hit) -> Option<String> {
+    let IconRef::File(p) = &h.icon else { return None };
+    if let Some(real) = p.strip_prefix("preview:") {
+        return Some(format!("{}{real}", crate::icons::BIG));
+    }
+    image_file(p).then(|| format!("{}{p}", crate::icons::BIG))
+}
+/// How much taller the chosen row grows: a large preview and actions for a picture, only actions otherwise.
+fn drawer_for(h: &Hit) -> f32 {
+    if preview_key(h).is_some() {
+        PREVIEW_DRAWER
+    } else if !h.more.is_empty() {
         DRAWER
+    } else {
+        0.0
+    }
+}
+/// How much taller the chosen row is than the others.
+fn drawer(st: &State) -> f32 {
+    if !query(st).is_empty() {
+        st.results.get(st.selected).map_or(0.0, drawer_for)
     } else {
         0.0
     }
@@ -77,10 +106,23 @@ fn rows(st: &State) -> f32 {
     }
 }
 
+fn grid_height() -> f32 {
+    let rows = features().len().div_ceil(TILE_COLS).max(1) as f32;
+    rows * TILE_H + (rows - 1.0) * TILE_GAP
+}
+
+fn history_height(st: &State) -> f32 {
+    if !st.cfg.search.history || st.search_history.is_empty() {
+        return 0.0;
+    }
+    let rows = st.search_history.len().min(smooth_core::search::HISTORY_SHOWN).div_ceil(HIST_COLS) as f32;
+    HIST_GAP + HIST_HEAD + rows * HIST_ROW + (rows - 1.0).max(0.0) * HIST_SEP
+}
+
 /// The height of the list under the box, whether it shows results or the trigger grid.
 fn body_height(st: &State) -> f32 {
     if query(st).is_empty() {
-        EMPTY_H
+        grid_height() + history_height(st)
     } else {
         rows(st) * ROW + drawer(st)
     }
@@ -88,11 +130,8 @@ fn body_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let w = W.min(ctx.w - 24.0);
-    let want = if query(st).is_empty() {
-        PAD + FIELD_H + 10.0 + body_height(st) + PAD
-    } else {
-        PAD + FIELD_H + 10.0 + body_height(st) + 8.0 + FOOT + PAD
-    };
+    let nav = NAV_GAP + NAV_H;
+    let want = if query(st).is_empty() { PAD + FIELD_H + 10.0 + body_height(st) + nav + PAD } else { PAD + FIELD_H + 10.0 + body_height(st) + 8.0 + FOOT + nav + PAD };
     // With the touch keyboard up the list may have less room than it asks for; it scrolls instead.
     (w, ctx.fit(want, 24.0))
 }
@@ -105,6 +144,7 @@ pub(crate) fn tint_color(c: &Palette, t: Tint) -> Color {
         Tint::Accent => c.accent,
         Tint::Neutral => c.dim,
         Tint::Warm => c.families[0],
+        Tint::Lime => c.families[1],
         Tint::Mint => c.families[2],
         Tint::Cool => c.families[3],
         Tint::Violet => c.families[4],
@@ -119,6 +159,8 @@ pub(crate) fn soft(c: &Palette, col: Color, k: f32) -> Color {
 pub fn draw(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
+    let nav = a.cut_bottom(NAV_H);
+    a.cut_bottom(NAV_GAP);
     search_field(ui, a.cut_top(FIELD_H));
     a.cut_top(10.0);
     if !query(st).is_empty() {
@@ -127,15 +169,61 @@ pub fn draw(ui: &mut Ui) {
         footer(ui, foot, st.results.get(st.selected));
     }
     ui.out.body = Some((a, body_height(st)));
+    ui.nav_tabs(nav, &What::Search);
 }
 
-/// The scrolled part under the box: the trigger grid, or the results.
+/// The scrolled part under the box: the trigger grid and recent searches, or the results.
 pub fn body(ui: &mut Ui) {
     let a = ui.p.area();
     if query(ui.st).is_empty() {
-        tiles(ui, a);
+        let gh = grid_height();
+        tiles(ui, rect(a.x, a.y, a.w, gh));
+        history(ui, rect(a.x, a.y + gh, a.w, (a.h - gh).max(0.0)));
     } else {
         results(ui, a);
+    }
+}
+
+/// The latest searches under the trigger grid. Each opens the search again; the latest six only.
+fn history(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if !st.cfg.search.history || st.search_history.is_empty() {
+        return;
+    }
+    a.y += HIST_GAP;
+    let mut head = a.cut_top(HIST_HEAD);
+    let clear = tr("Clear history");
+    let cw = ui.p.measure(clear, 11.5, 500) + 18.0;
+    let cr = head.cut_right(cw);
+    ui.right(clear, cr, 11.5, 500, c.dim);
+    ui.spot(cr, clear, 8.0, Act::SearchHistoryClear).tip = Some(clear.into());
+    ui.text(tr("Recent"), head, 12.5, 600, c.dim);
+    let gap = 8.0;
+    let cell = (a.w - gap) / HIST_COLS as f32;
+    for (i, item) in st.search_history.iter().take(smooth_core::search::HISTORY_SHOWN).enumerate() {
+        let r = rect(a.x + (i % HIST_COLS) as f32 * (cell + gap), a.y + (i / HIST_COLS) as f32 * (HIST_ROW + HIST_SEP), cell, HIST_ROW);
+        ui.p.fill(r, 10.0, c.card);
+        let ic = rect(r.x + 8.0, r.cy() - 11.0, 22.0, 22.0);
+        match &item.icon {
+            IconRef::Glyph(gl) => {
+                let col = tint_color(&c, item.tint);
+                ui.p.fill(ic, 6.5, soft(&c, col, 0.18));
+                ui.p.icon(*gl, ic, 11.5, col);
+            }
+            IconRef::Site(u) => {
+                let col = tint_color(&c, item.tint);
+                ui.p.fill(ic, 6.5, soft(&c, col, 0.18));
+                match st.icon(&crate::icons::favicon_key(u)) {
+                    Some(b) => ui.p.image_fit(&b, ic.center(18.0, 18.0), 1.0),
+                    None => ui.p.icon(g::GLOBE, ic, 11.5, col),
+                }
+            }
+            _ => ui.picture(&item.icon, ic.center(20.0, 20.0)),
+        }
+        let qr = rect(ic.right() + 8.0, r.y, r.right() - ic.right() - 16.0, r.h);
+        ui.text(&item.title, qr, 12.5, 400, c.text);
+        let tip = if item.sub.is_empty() { item.title.clone() } else { format!("{} · {}", item.title, item.sub) };
+        ui.spot(r, &tip, 10.0, Act::SearchHistory(i)).tip = Some(tip.clone());
     }
 }
 
@@ -209,7 +297,7 @@ impl Feature {
     }
 }
 
-/// The twelve tiles of the empty Search panel, row by row. A tile never fills in a worked example: the four sign
+/// The nine tiles of the empty Search panel, row by row. A tile never fills in a worked example: the four sign
 /// tiles put their sign alone into the box (`+`, `:`, `>`, `=`) and leave the words to the user; the others go
 /// straight to the panel or action they stand for. Only a name, a sign and the keys that lead there: no blurbs.
 pub fn features() -> Vec<Feature> {
@@ -222,14 +310,11 @@ pub fn features() -> Vec<Feature> {
         Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", keys: &["Win+V"], act: Act::Open(What::Clips) },
         Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
         Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Quick settings", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
-        Feature { glyph: g::APPS, tint: Tint::Accent, name: "Start", keys: &["Win"], act: Act::Open(What::Start) },
-        Feature { glyph: g::HOME, tint: Tint::Mint, name: "Home", keys: &[], act: Act::Open(What::Home) },
-        Feature { glyph: g::FOCUS, tint: Tint::Violet, name: "Focus", keys: &[], act: Act::Focus },
         Feature { glyph: g::SETTINGS, tint: Tint::Neutral, name: "Settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
     ]
 }
 
-/// Nothing typed yet: the trigger page. Three by four quiet, frosted cards — one calm material for all of them, no
+/// Nothing typed yet: the trigger page. Three by three quiet, frosted cards — one calm material for all of them, no
 /// washes of colour. Colour lives in each card's sign, the way an app icon carries it on a home screen. The chosen
 /// card lifts a little, takes a breath of its own colour and wears the ring (arrows move it, Enter takes it, a
 /// click takes any).
@@ -294,7 +379,7 @@ fn results(ui: &mut Ui, a: Rect) {
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
         let selected = i == st.selected;
         // The chosen row opens a drawer: room for its preview and what can be done with it, in place.
-        let tall = ROW + if selected && !h.more.is_empty() { DRAWER } else { 0.0 };
+        let tall = ROW + if selected { drawer_for(h) } else { 0.0 };
         row(ui, h, rect(a.x, y, a.w, tall), i, selected);
         y += tall;
     }
@@ -388,6 +473,14 @@ fn icon_tile(ui: &Ui, h: &Hit, r: Rect, radius: f32, glyph: f32, real: f32) {
             ui.p.fill(r, radius, soft(&ui.c, col, 0.18));
             ui.p.icon(*gl, r, glyph, col);
         }
+        IconRef::Site(u) => {
+            let col = tint_color(&ui.c, h.tint);
+            ui.p.fill(r, radius, soft(&ui.c, col, 0.18));
+            match ui.st.icon(&crate::icons::favicon_key(u)) {
+                Some(b) => ui.p.image_fit(&b, r.center(real, real), 1.0),
+                None => ui.p.icon(g::GLOBE, r, glyph, col),
+            }
+        }
         _ => ui.picture(&h.icon, r.center(real, real)),
     }
 }
@@ -461,14 +554,14 @@ pub(crate) fn title_matched(ui: &mut Ui, title: &str, q: &str, tint: Tint, r: Re
 }
 
 const PILL_GAP: f32 = 6.0;
-/// Whether the row's sign is a picture that the drawer shows as a thumbnail.
+/// Whether the row's sign is a picture that the drawer shows as a large preview.
 fn thumb_of(h: &Hit) -> bool {
-    matches!(&h.icon, IconRef::File(p) if p.starts_with("preview:"))
+    preview_key(h).is_some()
 }
 /// Widths of the action pills that fit in the drawer, left to right. The panel is W wide; inside it the row card loses
-/// its padding, then the drawer its own, then a thumbnail when there is one (`thumb`).
-pub(crate) fn fit_pills(sh: &smooth_compose::painter::Shared, actions: &[(char, &'static str, Act)], thumb: bool) -> Vec<f32> {
-    let avail = W - 2.0 * PAD - 24.0 - if thumb { 44.0 } else { 0.0 };
+/// its padding, then the drawer its own. A picture's preview sits above the pills, so it no longer takes room beside them.
+pub(crate) fn fit_pills(sh: &smooth_compose::painter::Shared, actions: &[(char, &'static str, Act)], _thumb: bool) -> Vec<f32> {
+    let avail = W - 2.0 * PAD - 24.0;
     let mut v: Vec<f32> = vec![];
     let mut used = 0.0;
     for (_, l, _) in actions {
@@ -547,7 +640,7 @@ pub fn step_pill(current: Option<usize>, count: usize, right: bool) -> Option<Op
 fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     let c = ui.c;
     let q = r.inset(0.0, 2.0);
-    let opened = selected && !h.more.is_empty();
+    let opened = selected && drawer_for(h) > 0.0;
     let top = rect(q.x, q.y, q.w, ROW - 4.0);
     if selected {
         ui.p.fill(q, 12.0, c.raised);
@@ -555,7 +648,6 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
         ui.out.ring = Some((q, 12.0));
     }
     // How many of the row's actions fit in the drawer as pills, left to right.
-    let thumb = thumb_of(h);
     let pills = if opened { pill_widths(ui.p.shared(), h) } else { vec![] };
     let overflow = opened && pills.len() < h.more.len();
     let s = ui.spot(top, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(i));
@@ -594,14 +686,19 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     }
     if opened {
         // The drawer sits under the words of the row, inside the same card.
-        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, DRAWER - 6.0);
-        if thumb {
-            // A copied picture shows itself before anything is opened.
-            let fr = rect(d.x, d.cy() - 17.0, 34.0, 34.0);
-            ui.p.fill(fr, 8.0, c.track);
-            ui.picture(&h.icon, fr.inset(2.0, 2.0));
-            ui.p.stroke(fr, 8.0, 1.0, c.line);
-            d.cut_left(44.0);
+        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, drawer_for(h) - 6.0);
+        if let Some(key) = preview_key(h) {
+            // A picture grows into a large preview in the chosen card; its actions sit underneath.
+            let area = rect(d.x, d.y, d.w, PREVIEW_H);
+            ui.p.fill(area, 12.0, c.track);
+            match ui.st.icon(&key) {
+                Some(b) => ui.p.image_fit(&b, area.inset(3.0, 3.0), 1.0),
+                None => {
+                    ui.p.icon(g::PICTURE, area, 24.0, c.faint);
+                }
+            }
+            ui.p.stroke(area, 12.0, 1.0, c.line);
+            d.cut_top(PREVIEW_H + 8.0);
         }
         let focused = selected.then_some(ui.st.hit_action).flatten();
         draw_pills(ui, &h.more, &pills, d, focused, h.tint);
@@ -684,11 +781,11 @@ mod tests {
         st.selected = 0;
         let (_, h) = size(&st, ctx);
         assert!(h <= 250.0 - 24.0 + 0.01);
-        let room = h - PAD * 2.0 - FIELD_H - 10.0 - 8.0 - FOOT;
+        let room = h - PAD * 2.0 - FIELD_H - 10.0 - 8.0 - FOOT - NAV_GAP - NAV_H;
         assert!(body_height(&st) > room);
         // Without a keyboard the panel is as tall as its contents want.
         let plain = Ctx { keyboard: None, ..ctx };
-        let want = PAD * 2.0 + FIELD_H + 10.0 + body_height(&st) + 8.0 + FOOT;
+        let want = PAD * 2.0 + FIELD_H + 10.0 + body_height(&st) + 8.0 + FOOT + NAV_GAP + NAV_H;
         assert!((size(&st, plain).1 - want).abs() < 0.01);
         assert!(size(&st, plain).1 > h);
     }
@@ -696,9 +793,10 @@ mod tests {
     #[test]
     fn the_trigger_grid_has_a_tile_for_every_way_in() {
         let f = features();
-        assert_eq!(f.len(), 12);
-        // Three columns of four.
-        assert_eq!(f.len(), TILE_COLS * 4);
+        assert_eq!(f.len(), 9);
+        // Three columns of three.
+        assert_eq!(f.len(), TILE_COLS * 3);
+        assert!(f.iter().all(|x| !matches!(x.name, "Home" | "Focus" | "Start")), "weak entries are gone");
         // A tile never fills in a worked example: the four sign tiles put their sign alone into the box and leave
         // the words to the user, so nothing is a template to puzzle over.
         let examples = f.iter().filter_map(|x| x.act_matches_example()).collect::<Vec<_>>();
@@ -709,10 +807,7 @@ mod tests {
         assert!(matches!(f[5].act, Act::Open(What::Clips)));
         assert!(matches!(f[6].act, Act::OpenHome(Tab::Notes)));
         assert!(matches!(f[7].act, Act::Open(What::Quick(Quick::Main))));
-        assert!(matches!(f[8].act, Act::Open(What::Start)));
-        assert!(matches!(f[9].act, Act::Open(What::Home)));
-        assert!(matches!(f[10].act, Act::Focus));
-        assert!(matches!(f[11].act, Act::Open(What::Settings(Page::General))));
+        assert!(matches!(f[8].act, Act::Open(What::Settings(Page::General))));
         // Every tile says what it is in one word, and the ones led to by keys show them.
         assert!(f.iter().all(|x| smooth_core::i18n::known(x.name)));
         assert!(f.iter().any(|x| x.keys.is_empty()) && f.iter().any(|x| x.keys.contains(&"Win+V")));
@@ -741,9 +836,20 @@ mod tests {
         h.more.push((g::FOLDER, "Show in folder", Act::None));
         let n = pill_count(&sh, &h);
         assert!((1..=4).contains(&n), "{n}");
-        // A thumbnail takes room from the pills.
+        // No thumbnail beside the pills: a picture's preview sits above them.
         h.icon = IconRef::File(r"preview:C:\x.png".into());
-        assert!(pill_count(&sh, &h) <= n);
+        assert!(pill_count(&sh, &h) == n);
+        // Pictures become a large preview when chosen; other rows keep the compact drawer.
+        assert_eq!(preview_key(&h).as_deref(), Some(r"big:C:\x.png"));
+        let mut pic = bare(Act::Paste(1));
+        pic.icon = IconRef::File(r"C:\Users\me\Pictures\shot.png".into());
+        pic.more = vec![(g::COPY, "Only copy", Act::None), (g::DELETE, "Delete", Act::None)];
+        assert_eq!(preview_key(&pic).as_deref(), Some(r"big:C:\Users\me\Pictures\shot.png"));
+        assert_eq!(drawer_for(&pic), PREVIEW_DRAWER);
+        let mut doc = pic.clone();
+        doc.icon = IconRef::File(r"C:\Users\me\Documents\notes.txt".into());
+        assert!(preview_key(&doc).is_none());
+        assert_eq!(drawer_for(&doc), DRAWER);
     }
 
     #[test]

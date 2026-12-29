@@ -1,4 +1,4 @@
-//! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+//! Draws any view into a file, without touching the screen: `velour --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::state::*;
 use crate::ui::*;
@@ -44,7 +44,22 @@ pub fn run(args: &[String]) -> Result<()> {
         // Views made with a setting tried out: `accent=monet`, `date=yyyy-MM-dd`.
         if val("accent") == Some("monet") {
             st.cfg.look.accent = "monet".into();
-            st.pal = Palette::new(st.pal.dark, st.monet, st.cfg.look.tint).with_families(st.monet_palette);
+            st.pal = Palette::new(st.pal.dark, st.monet, st.cfg.look.tint).with_families(st.monet_palette).with_wall_tint(st.monet, st.cfg.look.wall_tint);
+        }
+        if let Some(v) = val("walltint").and_then(|s| s.parse::<f32>().ok()) {
+            st.cfg.look.wall_tint = v.clamp(0.0, 1.0);
+            let accent = if st.cfg.look.accent == "monet" { st.monet } else { st.accent };
+            let pal = Palette::new(st.pal.dark, accent, st.cfg.look.tint);
+            st.pal = (if st.cfg.look.accent == "monet" { pal.with_families(st.monet_palette) } else { pal }).with_wall_tint(st.monet, st.cfg.look.wall_tint);
+        }
+        if let Some(v) = val("shadow").and_then(|s| s.parse::<f32>().ok()) {
+            st.cfg.look.shadow = v.clamp(0.0, 1.0);
+        }
+        if val("opencode") == Some("stale") {
+            if let Some(p) = st.accounts.iter_mut().find(|p| p.id.starts_with("opencode-go")) {
+                p.seen -= 3600;
+                st.found.opencode_stale.push(p.id.clone());
+            }
         }
         if let Some(fmt) = val("date") {
             st.cfg.look.date_format = fmt.into();
@@ -88,6 +103,7 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        crate::views::start::warm_sections(&st);
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -116,7 +132,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-circular" => {
+            st.cfg.look.control_center = smooth_core::config::ControlCenterStyle::Circular;
+            return Some(vec![]);
+        }
+        "status-circular" => {
+            st.cfg.look.control_center = smooth_core::config::ControlCenterStyle::Circular;
+            What::Island(Island::Status)
+        }
+        "status-default" => What::Island(Island::Status),
         "home" => What::Home,
+        "clock" | "calendar" => {
+            // The date and time panel: clock on the left, month grid on the right, 10:53:20.
+            let day = Date::new(2026, 12, 28);
+            st.now = day.at(10 * 60 + 53) + 20;
+            st.day = day;
+            st.month = true;
+            st.cfg.general.week_starts_monday = false;
+            What::Calendar
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -127,8 +161,51 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-recent" => {
+            // The second-level Recent page, with forty entries so its list scrolls.
+            st.recent = (0..40)
+                .map(|i| {
+                    let name = format!("report-2026-{:02}.docx", i + 1);
+                    let path = format!(r"C:\Users\me\Documents\reports\{name}");
+                    (name, path)
+                })
+                .collect();
+            st.start_page = StartPage::Recent;
+            What::Start
+        }
+        "start-folder" | "start-folder-popup" | "start-folder-rename" => {
+            use smooth_core::config::{StartPin, Tile, TileKind};
+            let folder = Tile::folder(
+                "Tools",
+                vec![
+                    Tile::plain(TileKind::App, "notepad", "", ""),
+                    Tile::plain(TileKind::App, "calculator", "", ""),
+                    Tile::plain(TileKind::App, "paint", "", ""),
+                    Tile::plain(TileKind::App, "settings", "", ""),
+                    Tile::plain(TileKind::App, "explorer", "", ""),
+                    Tile::plain(TileKind::App, "terminal", "", ""),
+                ],
+            );
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile::plain(TileKind::App, "notepad", "", "")), StartPin::Tile(folder), StartPin::Tile(Tile::plain(TileKind::App, "calculator", "", ""))]);
+            if name == "start-folder-popup" {
+                What::Menu(Menu::TileFolder(1))
+            } else {
+                if name == "start-folder-rename" {
+                    st.tile_edit = Some(1);
+                    st.drafts.insert(Field::TileName, TextBox::new("Work"));
+                    st.field = Some(Field::TileName);
+                }
+                What::Start
+            }
+        }
+        "start-nav" => {
+            st.start_page = StartPage::Apps;
+            st.start_nav = true;
+            What::Start
+        }
         "start-folders" => {
             // All apps with letter headings, folder cards and nested folders open, as Windows' Start menu arranges them.
+            st.start_page = StartPage::Apps;
             for a in &mut st.apps {
                 match a.name.as_str() {
                     "Notepad" | "Calculator" | "Paint" => a.folder = vec!["Accessories".into()],
@@ -140,21 +217,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.start_open.extend(["Accessories".to_string(), "Developer".to_string()]);
             What::Start
         }
+        "start-long" => {
+            st.start_page = StartPage::Apps;
+            for (a, extra) in st.apps.iter_mut().zip([" — Extra Long Application Name", " for Windows 11 Professional Edition", "SupercalifragilisticexpialidociousApplication"]) {
+                a.name.push_str(extra);
+            }
+            What::Start
+        }
         "tiles" => {
             use smooth_core::config::{StartPin, Tile, TileKind};
             st.cfg.bar.start_pins = Some(vec![
-                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() }),
-                StartPin::Tile(Tile { kind: TileKind::App, target: "notepad".into(), alias: "np".into(), name: String::new() }),
-                StartPin::Tile(Tile { kind: TileKind::File, target: r"C:\Windows\win.ini".into(), alias: "ini".into(), name: "win.ini".into() }),
-                StartPin::Tile(Tile { kind: TileKind::Web, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: String::new() }),
-                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.bilibili.com".into(), alias: "b站".into(), name: "Bilibili".into() }),
+                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into(), items: Vec::new() }),
+                StartPin::Tile(Tile { kind: TileKind::App, target: "notepad".into(), alias: "np".into(), name: String::new(), items: Vec::new() }),
+                StartPin::Tile(Tile { kind: TileKind::File, target: r"C:\Windows\win.ini".into(), alias: "ini".into(), name: "win.ini".into(), items: Vec::new() }),
+                StartPin::Tile(Tile { kind: TileKind::Web, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: String::new(), items: Vec::new() }),
+                StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.bilibili.com".into(), alias: "b站".into(), name: "Bilibili".into(), items: Vec::new() }),
             ]);
             st.tile_sel = Some(1);
             What::Start
         }
         "tiles-edit" => {
             use smooth_core::config::{StartPin, Tile, TileKind};
-            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() })]);
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into(), items: Vec::new() })]);
             st.tile_edit = Some(0);
             st.drafts.insert(Field::TileAlias, TextBox::new("gh"));
             st.field = Some(Field::TileAlias);
@@ -175,7 +259,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "search-tiles" => {
             // A tile alias, a site, a conversion and the web row in one list.
             use smooth_core::config::{StartPin, Tile, TileKind};
-            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: "Rust".into() })]);
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://www.rust-lang.org".into(), alias: "rs".into(), name: "Rust".into(), items: Vec::new() })]);
             st.drafts.insert(Field::Search, TextBox::new("@rs"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "@rs");
@@ -275,7 +359,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-tile" => {
             use smooth_core::config::{StartPin, Tile, TileKind};
-            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() })]);
+            st.cfg.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into(), items: Vec::new() })]);
             What::Menu(Menu::Tile(0))
         }
         "plugin-single" | "plugin-loading" | "plugin-failed" => {
@@ -424,11 +508,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 "tray-quick" => What::Quick(Quick::Main),
                 "background" => What::Background,
+                "tray-pins" => {
+                    st.tray_pins_open = true;
+                    What::Background
+                }
                 "background-empty" => {
                     st.tray.clear();
                     What::Background
                 }
-                _ => What::Quick(Quick::Tray),
+                _ => What::Background,
             }
         }
         "wifi" | "wifi-refreshing" => {
@@ -540,6 +628,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             eprintln!("unknown view: {name}");
             continue;
         };
+        crate::views::start::warm_sections(&st);
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
@@ -621,13 +710,13 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Velour updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
         item("Notifications show the picture of whoever wrote."),
     ];
-    let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
+    let version = if newer { Version::new(own.major, own.minor + 1, 0) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
@@ -637,9 +726,10 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    let shadow = st.cfg.look.shadow.clamp(0.0, 1.0);
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha((if st.pal.dark { 0.018 } else { 0.007 }) * shadow));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
@@ -648,6 +738,19 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
+    if st.start_nav && matches!(w, What::Start) {
+        // In motion the page underneath has faded and shrunk away, leaving only the floating marks.
+        p.inner(r, |p| {
+            let mut a = p.area().inset(18.0, 18.0);
+            a.cut_top(48.0 + 10.0 + 34.0 + 12.0);
+            a.cut_bottom(40.0);
+            a.cut_bottom(10.0);
+            let items = crate::views::start::nav_items(st, a);
+            let ui = Ui::new(p, st, ctx);
+            crate::views::start::paint_nav(&ui, &items);
+        });
+        return out;
+    }
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
@@ -734,7 +837,24 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, kb: Option<f32>) 
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Background, Island::Pill, Island::Search, Island::Start, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![
+        Island::Wallpaper,
+        Island::Github,
+        Island::Cpu,
+        Island::Memory,
+        Island::Weather,
+        Island::Status,
+        Island::Background,
+        Island::Pill,
+        Island::Search,
+        Island::Start,
+        Island::Apps,
+        Island::Ai,
+        Island::Disk,
+        Island::ShowDesktop,
+        Island::TouchKeyboard,
+        Island::Input,
+    ];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -770,7 +890,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     let accent = if st.cfg.look.accent == "monet" { st.monet } else { st.accent };
     let pal = Palette::new(dark, accent, st.cfg.look.tint);
-    st.pal = if st.cfg.look.accent == "monet" { pal.with_families(st.monet_palette) } else { pal };
+    st.pal = (if st.cfg.look.accent == "monet" { pal.with_families(st.monet_palette) } else { pal }).with_wall_tint(st.monet, st.cfg.look.wall_tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -865,7 +985,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats =
+        os::stats::Stats { cpu: 0.41, gpu: 0.27, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -902,13 +1023,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.hotspot = os::hotspot::Status::Off;
     st.hdr = os::display::Hdr::Off;
     st.input = os::ime::Input {
-        layouts: vec![
-            os::ime::Layout { hkl: 0x0409_0409, name: "English (United States)".into() },
-            os::ime::Layout { hkl: 0x0804_0804, name: "中文(简体) - 美式键盘".into() },
-        ],
+        layouts: vec![os::ime::Layout { hkl: 0x0409_0409, name: "English (United States)".into() }, os::ime::Layout { hkl: 0x0804_0804, name: "中文(简体) - 美式键盘".into() }],
         active: 0x0804_0804,
         has_ime: true,
         native: true,
+        full_shape: false,
+        symbol: true,
     };
     // Colour profile page made up state: an HDR display with the current HDR profile and a mix of installed ones.
     st.profiles = os::profile::Profiles {
@@ -916,13 +1036,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         advanced: true,
         current: "SurfaceHDR.icm".into(),
         other: "SurfacesRGB.icm".into(),
-        profiles: vec![
-            "SurfaceHDR.icm".into(),
-            "sRGB Color Space Profile.icm".into(),
-            "SurfacesRGB.icm".into(),
-            "SurfaceVivid.icm".into(),
-            "HDR 校准配置文件 2025-8-3 125344.icc".into(),
-        ],
+        profiles: vec!["SurfaceHDR.icm".into(), "sRGB Color Space Profile.icm".into(), "SurfacesRGB.icm".into(), "SurfaceVivid.icm".into(), "HDR 校准配置文件 2025-8-3 125344.icc".into()],
     };
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
@@ -952,6 +1066,28 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
+    let recent_item = |title: &str, sub: &str, icon: IconRef, tint: Tint, action: crate::search::HistoryAction| crate::search::HistoryItem {
+        title: title.into(),
+        sub: sub.into(),
+        kind: "App".into(),
+        icon,
+        tint,
+        action,
+    };
+    st.search_history = vec![
+        recent_item(
+            "Notepad",
+            "",
+            IconRef::App("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".into()),
+            Tint::Accent,
+            crate::search::HistoryAction::Launch("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".into()),
+        ),
+        recent_item("GitHub: rust", "github.com", IconRef::Glyph(g::GLOBE), Tint::Neutral, crate::search::HistoryAction::Url("https://github.com/search?q=rust".into())),
+        recent_item("Wi-Fi", "Lighthouse", IconRef::Glyph(g::WIFI[3]), Tint::Cool, crate::search::HistoryAction::Wifi(false)),
+        recent_item("Weather", "Kraków", IconRef::Glyph(g::SUN), Tint::Warm, crate::search::HistoryAction::Open("weather".into())),
+        recent_item("6.21371 mi", "10 km to mi", IconRef::Glyph(g::CALC), Tint::Warm, crate::search::HistoryAction::Copy("6.21371 mi".into())),
+        recent_item("Clipboard", "Win+V", IconRef::Glyph(g::STASH), Tint::Pink, crate::search::HistoryAction::Open("clips".into())),
+    ];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st

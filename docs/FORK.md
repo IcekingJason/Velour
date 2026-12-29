@@ -1,10 +1,20 @@
-# This fork: Smooth, shaped for speed
+# This fork: Velour, shaped for speed
 
-This repository is [IcekingJason/smooth](https://github.com/IcekingJason/smooth), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) at version 0.6.0. It stays under **GPL-3.0-only** like the original
+This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.6.0 and released here as `0.6.1-alpha.1`.
+It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
 what changed.
+
+The fork is called **Velour** now: it keeps the quiet, smooth glass of its origin while taking its own road, separate
+from Smooth and from upstream. The product name lives in `crates/core/src/lib.rs` (`APP`), the program is `velour.exe`,
+its data folder is `%LOCALAPPDATA%\Velour` and its variables are `VELOUR_HOME` / `VELOUR_SCREEN` / `VELOUR_TEST` (the
+old `SMOOTH_HOME` / `SMOOTH_SCREEN` / `SMOOTH_TEST` still work). The internal Rust crate names stay `smooth-*` so that
+upstream merges remain easy to read. On the first start after the rename, `%LOCALAPPDATA%\Smooth` is copied safely into
+`%LOCALAPPDATA%\Velour` through a temporary folder (the old folder is left as a backup, and is used as a fallback if
+copying fails); the old autostart entry moves to Velour and a Claude Code status line naming `smooth.exe` is repointed.
+`--install` removes the old Smooth shortcut and Installed apps entry.
 
 The rule of the fork is the rule of the original, made stricter: **no WebView, no browser engine, no Chromium, no
 Tauri, no background service.** Every feature is plain Rust in the same six crates, drawn by the Windows compositor.
@@ -61,9 +71,10 @@ results when something is typed.
   | Notifications | `Win+N` | opens Home on notifications |
   | Quick settings | `Win+A` | opens Quick settings (Wi-Fi, Bluetooth, Quiet, Focus, Sound/Mute, Dark mode, Night light, Mobile hotspot, HDR, Colour profile, Touch keyboard, IME and input layout) |
   | Start | `Win` | opens Start (pinned tiles, recent files, all apps) |
-  | Home | — | opens Home (music, timer, calendar) |
+  | Home | — | opens Home (music, timer, to-do, notifications, stash) |
+  | Calendar | — | opens the date, time and analog clock panel |
   | Focus | — | starts a focus session |
-  | Settings | — | opens Smooth's settings |
+  | Settings | — | opens Velour's settings |
 
   The arrows move the ring through the grid, Enter takes the chosen tile and a click takes any; typing anywhere
   switches at once to the list of results.
@@ -153,7 +164,7 @@ File search asks a **registered indexer** by name. `crates/platform/src/indexer.
 | --- | --- | --- |
 | `windows` | `crates/platform/src/files.rs` | **The default.** Windows' own index (Windows Search): the user's profile first, then the other fixed disks for those who let Windows index more. Nothing to install, and what `+report` uses out of the box. |
 | `everything` | `crates/platform/src/everything.rs` | Everything (voidtools), when installed: `Everything64.dll` from beside the program or from the Everything folder, otherwise `es.exe` (UTF-8 export file, 800 ms limit, fuzzy `*` fallback and neighbour swaps). |
-| `arke` | `crates/platform/src/arke.rs` | [Arke](https://github.com/Koimsurai/Arke)'s integration API: `arke.exe --api -` with `{"v":1,"cmd":"search","query":"…","limit":N}` (4 s limit, one JSON line on standard output). Needs a running Arke with *Settings → Search → This PC* on and its first index built; otherwise it answers `unavailable`. `arke.exe` is looked for in `ARKE_EXE`, beside Smooth, `vendor\arke`, `C:\Program Files\Arke`, `%LOCALAPPDATA%\Programs\Arke` and `PATH`. |
+| `arke` | `crates/platform/src/arke.rs` | [Arke](https://github.com/Koimsurai/Arke)'s integration API: `arke.exe --api -` with `{"v":1,"cmd":"search","query":"…","limit":N}` (4 s limit, one JSON line on standard output). Needs a running Arke with *Settings → Search → This PC* on and its first index built; otherwise it answers `unavailable`. `arke.exe` is looked for in `ARKE_EXE`, beside Velour, `vendor\arke`, `C:\Program Files\Arke`, `%LOCALAPPDATA%\Programs\Arke` and `PATH`. |
 
 All return `Hit { name, path, folder }`; system places (`Windows`, `AppData`, `$Recycle.Bin`, WindowsApps, System
 Volume Information) and hidden/system files are left out. Whatever the settings picked is asked first, and when it is
@@ -201,6 +212,23 @@ Settings page; the shell tests check that no engine is built in.
 
 ### Search experience
 
+- **Search history of applied results**: history records the result that was actually opened or run (app launch,
+  file, web/site URL, calculator copy, control switch and so on), not the query text. `App::remember_search` (`acts.rs`
+  and the Enter path in `input.rs`) converts a `Hit` into a `search::HistoryItem` with its title, sub, kind, icon,
+  tint and repeatable `HistoryAction` (`Launch`, `Url`, `Copy`, `Shell`, `Wifi`, `Open(What)`…); non-repeatable rows
+  are skipped. Items are stored in `%LOCALAPPDATA%\Velour\search.json` (at most 50, case-insensitive duplicates of
+  the same title and kind move to the front via `search::remember`). The empty Search page shows up to six under the
+  trigger grid, with **Clear history**; clicking one repeats that result's action and moves it to the front.
+  `[search] history` (default on, *Settings → Start and search → Search history*) switches recording and the
+  section off.
+- **Leaner trigger page**: `views::search::features()` drops the Start, Home and Focus tiles, leaving nine tiles in
+  a 3 × 3 grid; `grid_height()` and `history_height()` size the scroll body.
+- **Multiple custom engines**: *Your search engines* has an explicit **Add** button (`Act::Submit(Field::EngineUrl)`)
+  below the keyword/name/address fields; the list stays a `Vec<WebEngine>` and several entries are added, listed
+  and removed independently.
+- **Default bar**: `Bar::default().order` is `[Apps, Pill, Tray, Status, Background, ShowDesktop, Ai]`, matching the
+  desktop layout with Start and Search left to the Home bottom switcher; the legacy `islands_version` migration
+  still puts those islands back once for old configs that never had the optional switches.
 - **Bing suggestions** after `:` (config `search.suggest`, on by default; 600 ms limit, stale answers dropped).
 - **Page previews**: when what you typed is a web address, its title and description replace the plain address row
   once the page answers (3 s limit, UTF-8/UTF-16/GBK tolerant). `crates/core/src/page.rs` holds the parsers.
@@ -250,10 +278,19 @@ cycles the sorts, and hovering a row selects it as before.
     the primary accent (`Palette.accent`) stays for selection, focus rings, sliders and switches. Hierarchy stays
     legible: full tone for signs and matched letters, a soft tonal container for tiles and pills, the primary accent
     for the focused pill and chosen card.
-- **Centred floating panels**: *Settings → Bar* now has **Keep floating panels centred** (`[bar] floating_center`,
-  default off) which appears once *Floating panels* is on. It keeps Start, Home, Search, quick settings and the other
-  floating panels over the middle of the bar (`layout::centered_popover`) instead of over the island that opened them,
-  while the bar's icons still stay in place; the pop-in grows from where the panel sits.
+- **Wallpaper tint and component shadow**: *Settings → Appearance* adds two sliders. **Wallpaper tint**
+  (`[look] wall_tint`, 0–1, default 0.5) blends the glass tint (and solid fallback) towards colours from the
+  wallpaper's Monet accent via `Palette::with_wall_tint` in `crates/shapes/src/color.rs`; 0 leaves the
+  accent-only tint as it was, 1 lets the wallpaper colour dominate, and the glass opacity stays whatever **Tint**
+  sets. **Shadow** (`[look] shadow`, 0–1, default 1) multiplies the theme shadow strength used by `Overlay::shadow`
+  for every bar island and panel (`0` turns the shadow off, `1` keeps the dark theme's full shadow / light theme's
+  softer one). Both apply live while dragging, since `App::set` re-runs `App::look` and schedules `restyle`.
+- **Centred floating panels**: *Settings → Bar* has **Keep floating panels centred** (`[bar] floating_center`,
+  default off) which appears once *Floating panels* is on. It keeps Start, Home, Search, the date/time panel and
+  the other floating panels over the middle of the bar (`layout::centered_popover`) instead of over the island that
+  opened them, while the bar's icons still stay in place; the pop-in grows from where the panel sits. Quick settings
+  are the exception: `overlay::centred_floating` excludes `What::Quick(_)`, so they stay anchored above the status
+  island (or the quick-settings chunk that opened them) even when the setting is on.
 
 ### Start on its own, Search as a round two-tone icon
 
@@ -313,8 +350,8 @@ catalogue, the way Windows' own Start menu arranges it:
 ### Quick settings: four new controls, and two second-level pages
 
 The Quick settings panel (`views/quick.rs`) grows from two rows of shortcut tiles to three (`size(Quick::Main)`), then
-ends in one slim entry card, so the panel stays compact; the lists that would have made it tall live on pages of their
-own, opened from that panel with the usual back arrow:
+ends in the **Input method** tile, so the panel stays compact; the lists that would have made it tall live on pages of
+their own, opened from that panel with the usual back arrow:
 
 - **Mobile hotspot** (`platform/src/hotspot.rs`, WinRT `NetworkOperatorTetheringManager`). Asks Windows for the
   internet connection profile's tethering capability and operational state. When Windows can host a hotspot, the tile
@@ -356,14 +393,17 @@ own, opened from that panel with the usual back arrow:
   `Page::reveal` now also brings the focused field (`Out.edits`) into view, as do search/start arrow selection and
   field taps (`input.rs`). `--render <view> out.png kb=<top>` previews a panel with a simulated keyboard top, and
   `cargo run -p smooth-platform --example probe -- keyboard [toggle]` prints or toggles the real touch keyboard.
-- **IME and input layout** lives entirely on the **`Quick::Input`** page now. The main panel only shows a slim entry
-  card with the layout in use and the IME mode beside its name (or "No input layouts"); clicking it opens the page,
-  which lists the installed keyboard layouts and input methods as choice cards (accent and tick on the active one)
-  and, when the active layout is an IME, an **IME mode** switch between native-language input and plain letters,
-  with a **Language settings** button (`ms-settings:keyboard`) at the foot. `platform/src/ime.rs` reads the
+- **IME and input layout** live on the **`Quick::Input`** page, opened from the **Input method** tile in the main panel
+  (whose icon and short label show the layout in use); the page lists the installed keyboard layouts and input methods
+  as choice cards (accent and tick on the active one) and, when the active layout is an IME, an **IME mode** switch
+  between native-language input and plain letters, **Full width** and **Chinese punctuation** switches, with a
+  **Language settings** button (`ms-settings:keyboard`) at the foot. The optional **Input method island** on the bar
+  runs the same actions: a click cycles layouts when there is more than one, or toggles native/letters when a single
+  layout has an IME; its right-click menu lists layouts, native/direct mode, full width and Chinese punctuation.
+  `platform/src/ime.rs` reads the
   installed layouts from `HKCU\Keyboard Layout\Preload` with their proper Windows names (`Layout Display Name` via
   `SHLoadIndirectString`, falling back to `Layout Text`), and looks at **the window the user came from** rather
-  than Smooth itself (`App::before()`, else the foreground window when it is not Smooth): the layout active on that
+  than Velour itself (`App::before()`, else the foreground window when it is not Velour): the layout active on that
   window's thread (`GetKeyboardLayout`), and its IME conversion mode (`ImmGetDefaultIMEWnd` + `WM_IME_CONTROL`).
   Choosing a layout posts `WM_INPUTLANGCHANGEREQUEST` to that window's thread; flipping IME mode sets the conversion
   mode (`IMC_SETCONVERSIONMODE` bit `IME_CMODE_NATIVE`); a short `Tick::Input` re-reads the real state after 180 ms.
@@ -384,7 +424,7 @@ own, opened from that panel with the usual back arrow:
   the program's icon directly before falling back to the notification icon. Real apps and paths include their file
   size and modification time in the cache key, so an updated program gets a fresh icon.
 - **Disk cache, not a bigger heap**: found icons are saved as `SMI1` + width + height + BGRA under
-  `%LOCALAPPDATA%\Smooth\icon-cache\<px>-<hash>.bin` (`crates/shell/src/icons.rs`). Entries count as fresh for 14 days;
+  `%LOCALAPPDATA%\Velour\icon-cache\<px>-<hash>.bin` (`crates/shell/src/icons.rs`). Entries count as fresh for 14 days;
   files untouched for 21 days are swept when the process first writes. Previews, large pictures, wallpapers, faces,
   chosen image icons and notification-area icons are never cached. Reading a cached icon returns the same `Pixels`
   that becomes the same `Bitmap` already held in `State::icons` for what is on screen, so the cache costs disk (roughly
@@ -394,7 +434,7 @@ own, opened from that panel with the usual back arrow:
   pixel; when an icon handle gives nothing usable (some programs send a mask-only or empty icon, others a stale one),
   the tray falls back to `owner_icon(hwnd)` — the owning program's own icon (`apps::icon(exe, 32)`) or the window's icon
   (`wins::icon`). Icons that still have no picture are retried on the 2 s tray timer up to three times. Programs that
-  never re-register on `TaskbarCreated` after Smooth takes the tray over still depend on that broadcast; the fallback
+  never re-register on `TaskbarCreated` after Velour takes the tray over still depend on that broadcast; the fallback
   covers the entries that arrive without a readable handle.
 
 ### AI limits: rolling, week and month as three concentric rings
@@ -413,22 +453,69 @@ own, opened from that panel with the usual back arrow:
   places that still want one number (the settings account summary). The AI limits panel is unchanged: it already lists
   every window of every account.
 
+### Icon tab switchers
+
+- `Ui::icon_tabs` (`shell/ui.rs`) draws a quiet well with equal icon-only tab cells, a raised active cell and optional
+  count badges. `Ui::nav_tabs` uses it for the shared Start / Search / Home switcher: 150 × 36 capsule centred in
+  Start's footer and in a `NAV_H` row at the bottom of Search and Home (with `NAV_GAP` above it). The Start tab uses
+  `Drawn::Mark`, Search `Drawn::Search`, Home the self-drawn two-tone `Art::Home`; active tabs are disabled
+  (`Act::None`) and every tab has a tooltip and screen-reader label.
+- The custom tab icons in `ui::Art` are two-tone recolours of the official Fluent UI System Icons 24 px paths:
+  Home Color, Options Color, Clipboard Color, Task List Square LTR Filled, Alert Color, Pin Color and Apps Color.
+  `Painter::path_fill` in `crates/compose/src/painter.rs` parses the M/L/H/V/C/Z subset into a Direct2D path geometry
+  and fills it scaled into the icon box.
+- Home's Stash / To do / Notifications segmented control becomes `ui.icon_tabs` with `Art::Clipboard`, `Art::Todo`,
+  `Art::Bell` and count badges; Start's Pinned / All apps control uses `Art::Pin` and `Art::Apps` on the page-title
+  text row (`Pinned` / `All apps` at left, the 104 px capsule at right). Start's body slides 28 px and cross-fades
+  when the page changes (`surface::slide_x`), keeping the header and switcher still.
+- `views/home.rs` and `views/search.rs` sizes include the new bottom bar; Start keeps the switcher in its existing
+  footer (account block narrowed to 210 px so the centred capsule never overlaps).
+- App names in Start tiles use `DWRITE_WORD_WRAPPING_EMERGENCY_BREAK`, so long names without spaces break onto the
+  second line instead of being ellipsized on line one; `LABEL_H` is 34 px. `--render start-long` shows the case.
+
+### Standalone date and time panel
+
+- `What::Calendar` (`views/clock.rs`) is a standalone popover opened from the date and time chunk of the status
+  island (`Act::Toggle(What::Calendar)`) or the `Calendar` search command. It is not owned by an island, so it floats
+  above the clicked date time like the weather and memory widgets, and `open_with` still falls back to the status
+  island when opened from search.
+- The left today block (weekday/month, large day, lunar date) is replaced by an analog clock drawn directly on
+  the glass without a surrounding card, frame or outer ring: minute and hour ticks, numbers 1–12, hour, minute and
+  accent second hands with a centre hub. The month grid stays on the right with the header's live digital clock,
+  month navigation, Today and the week/month toggle; the chosen day's events and the `Field::Agenda` add line
+  stay below. The clock uses `Painter::line` in `crates/compose/src/painter.rs`; while the panel is open
+  `Tick::Second` refreshes `st.now` and repaints it once per second, aligned to the second boundary.
+- The Home panel again shows its week view (whole-month toggle by clicking the month label), event dots, agenda and
+  the `Field::Agenda` add line, with its `Home::calendar` switch restored (`views/home.rs`), keeping the calendar
+  reachable from both places.
+- `--render clock out.png zh-cn` draws the reference day (28 December 2026, 10:53:20) with the analog clock;
+  `--render month` and `--render home` draw the restored Home views.
+
 ### OpenCode Go limits
 
-OpenCode Go's limits live on OpenCode's servers, so Smooth asks for them when the AI limits refresh (every minute while
+OpenCode Go's limits live on OpenCode's servers, so Velour asks for them when the AI limits refresh (every minute while
 the island is on the bar, every ten without it):
 
 - The login is the one OpenCode keeps on this PC. OpenCode 2's `opencode.db` (`credential` table, opened read-only)
-  gives the active `opencode-go` API key, the legacy `opencode` API key when there is no `opencode-go` one, or an
-  unexpired Console OAuth sign-in under `opencode`; the older `auth.json` is read when the database has none.
+  gives the active `opencode-go` API key, the legacy `opencode` API key when there is no `opencode-go` one, or the
+  Console OAuth sign-in under `opencode`; an expired token is still reported (with `Console::expired`) so a failed
+  refresh keeps the last account visible instead of looking signed out. The older `auth.json` is read when the
+  database has none, and `Db::open` sets a 3 s SQLite busy timeout so OpenCode writing its database does not cause an
+  instant failure.
 - An API key calls `https://opencode.ai/zen/go/v1/usage`; a Console sign-in calls `<console>/api/go/status` with its
   `x-org-id` header. A key without Go (403) or a refused key (401) simply produces no account.
 - Each account has three windows: rolling five hours (Session), weekly (Week) and monthly (Month). They are read by
   `usage::opencode_go` and `usage::opencode_go_console` in `crates/core/src/usage.rs`; credentials come from
   `crates/platform/src/opencode.rs`; the refresh is `jobs::opencode_go_plans` in `crates/shell/src/jobs.rs`.
+- **Failed refresh keeps the last good reading**: a timeout, non-200 answer, expired token or unreadable response does
+  not clear the OpenCode accounts. `jobs::limits` remembers the last successful plans in memory and in
+  `%LOCALAPPDATA%\Velour\opencode-limits.json`, restores each failed account on its own (listed by id in
+  `Found::opencode_stale`) and the AI limits panel then shows that account's last successful update time in amber
+  (`Updated <time>`, with the date if it was another day). The panel header always has a **Refresh** button
+  (`Act::RefreshLimits`) that asks all sources again at once and shows `Refreshing…` until the answer arrives.
 - The switch is *Settings → AI limits → OpenCode Go* (`[ai] opencode_go`, on by default). With no login found the row
   says where to sign in.
-- `cargo run -p smooth-platform --example probe -- opencode-go` shows what Smooth found and asks, without printing the key.
+- `cargo run -p smooth-platform --example probe -- opencode-go` shows what Velour found and asks, without printing the key.
 
 ### Background apps panel, tray recovery and Start icons
 
@@ -437,12 +524,14 @@ the island is on the bar, every ten without it):
   status and apps; `Island::kept()` keeps Start, Search and Background from being dropped on a crowded bar while they
   are switched on. `Bar::islands_version` (missing in old configs, set to 2 by `Config::repair`) puts the three back
   once in the layout old versions always had, then respects a later switch-off. It toggles `What::Background`, a small 288 px panel (`views/background.rs`) showing the available
-  notification-area icons and a *Pin icons* button that opens `Quick::Tray`. `panel_owner(What::Background)` is `None`,
-  so the panel is anchored above its button (`layout::above`) and never goes through `centered_popover`, even with
-  `floating_center` on. The old background icon grid was removed from `Quick::Main`; overflow `+N` on the bar and
+  notification-area icons, a *Pin icons* button that opens the *Show on the bar* pin list as a second page of the same
+  panel (`State::tray_pins_open`; the old `Quick::Tray` page is gone, and *Settings → Bar → Islands → Tray icons →
+  Choose* opens this panel too) and the four device rings at the foot.
+  `panel_owner(What::Background)` is `None`, so the panel is anchored above its button (`layout::above`) and never goes
+  through `centered_popover`, even with `floating_center` on. The old background icon grid was removed from `Quick::Main`; overflow `+N` on the bar and
   `Win+B` (`Key::Tray`) open the new panel (`input.rs` `focus_tray`). Its button icon is `Drawn::Tray`, a filled
   two-tone list like Start and Search.
-- `platform/src/tray.rs` recovers icons for programs that were already running before Smooth took the tray over and do
+- `platform/src/tray.rs` recovers icons for programs that were already running before Velour took the tray over and do
   not answer `TaskbarCreated` (ZeroTier One's `zerotier_desktop_ui.exe`). On the first and fourth timer ticks it reads
   `HKCU\Control Panel\NotifyIconSettings` (`ExecutablePath`, `InitialTooltip`, `IconSnapshot`, `UID`), keeps only
   entries whose full path belongs to a running process and is not already in the real tray list, decodes the PNG at up
@@ -484,6 +573,69 @@ the island is on the bar, every ten without it):
 - Tests: `input.rs` covers the pan predicate (`wants_pan`) and fling decay (`fling_speed`). Probe on the Surface laptop
   confirmed real injected touch taps open Search/Start, a vertical drag in a Start gap scrolls the body, a fast flick
   coasts further than the finger moved, and the pointer messages arrive at the input window without moving the mouse.
+
+### Wallpaper and virtual desktops, touch keyboard button, coloured Start and Home
+
+- **Desktop picture watching**: Windows 11's Settings app does not broadcast `WM_SETTINGCHANGE` for a wallpaper, and
+  switching virtual desktops swaps a per-desktop picture the same way. `platform/src/wallpaper.rs::watch` wakes on
+  changes to `HKCU\Control Panel\Desktop`, the Themes `Personalize` and `DWM` keys, the themes folder Windows writes
+  `TranscodedWallpaper` into, and the shell's `EVENT_SYSTEM_DESKTOPSWITCH` WinEvent hook. The shell debounces the news
+  into `Tick::Wallpaper` (re-reading `system_look` when needed) and recomputes the accent, the Monet palette, the
+  wallpaper thumbnail and the per-screen wallpaper glass. `wallpaper::current` also falls back to the current desktop's
+  `Control Panel\Desktop\Wallpaper` path when the per-monitor query comes back empty. Wallpaper jobs carry a turn
+  (`Msg::Wallpaper`), so a slow answer for an older desktop cannot replace the newer one.
+- **AI limits guide tint**: the temporary daily-average `usage_base` / `daily_allowance` / `overspending` bookkeeping was
+  removed. In the AI limits panel a bar whose used share is already past `Window::gone` (the vertical guide's even pace
+  for the time left) leans its fill and track a little towards amber (`views/widgets.rs::plan`); the hard warning
+  colours still start at 80% and 92%.
+- **Optional touch keyboard button**: `Island::TouchKeyboard` (`touch-keyboard` in config) is a new optional island,
+  off by default and listed under *Settings → Bar → Islands*. `keyboard_button` in `views/bar.rs` draws
+  `Drawn::Art(Art::Keyboard)` — the Fluent keyboard 24 glyph split into an accent board and companion-tone keys — in
+  the same 40 px circle as Start and Search, and the whole button runs `Act::TouchKeyboard`.
+- **Taskbar app fallback**: when an app button of the bar has no icon (still loading, missing, or only known on another
+  monitor), `views/bar.rs::apps` draws `Drawn::Art(Art::Apps)`, the same two-tone four-square mark as Start's All apps
+  tab, instead of the letter placeholder. The overflow widget panel uses the same fallback.
+- **More Monet colour in Start and Home**: `Tint::Lime` exposes the previously unused second family tone and
+  `tint_color` maps it to `Palette::families[1]`. Start colours quick-launch tiles by kind (folders warm, files lime,
+  sites cool, web pink, aliases and the account circle in their family tone), recent file tiles take lime containers;
+  Home tints the timer lime (mint while focus), Focus and completed to-dos mint, the Stash / To do / Notifications tabs
+  pink / mint / violet, cycles calendar event dots and agenda bars through all six families, uses pink for music
+  without cover colour, and gives each tab of the shared Start / Search / Home switcher its own tone. `IconTab` carries
+  a `Tint` for that; outside Monet the same families are the familiar fixed pastels.
+
+### Folders in Start, input method island, circular control centre
+
+- **Folders and drag reordering in Start**: dropping one pinned tile onto another groups them into a folder tile with a
+  2 × 2 preview; clicking opens a popup grid of its apps, and the right-click menu can rename the folder (written
+  straight onto the tile through `Field::TileName` / `Act::TileRename`) or ungroup it. Pointer reordering runs through
+  the compositor: the dragged tile lifts with a shadow, the others close their old slot and lean away from a thin drop
+  line on a quick spring, and a drop settles the grid. Escape or dropping outside cancels, Alt+arrows reorder from the
+  keyboard, and reduced motion keeps only the line.
+- **Website favicons and cache**: website rows in Search and pinned site tiles in Start use `IconRef::Site` and
+  `icons::favicon_key` (`favicon:https://origin`). `icons::load` fetches `/favicon.ico`, then the page's declared
+  `<link rel=icon>` or `/apple-touch-icon.png`, decoding the largest frame through WIC and caching it in
+  `icon-cache`; a stale cached copy is served when offline, and pinned sites' favicons are prefetched at startup and
+  kept in memory. Search history and folder previews use the same picture, with the globe badge as fallback.
+- **Weather panel anchor**: the Weather panel now opens from and above the separate `Island::Weather` (falling back to
+  the status island only when that island is not on the bar), matching where its island sits.
+- **Recent page and Start folders**: *Show all* opens a Recent page of up to forty recent files with paths; Start's
+  All apps folder rows keep the Fluent filled folder glyph, and app labels wrap to two lines.
+- **Large picture preview in Search**: choosing a picture file or a copied picture opens a large preview above the
+  action pills in its drawer.
+- **Input method island and touch keyboard island**: `Island::Input` (optional, off by default) and
+  `Island::TouchKeyboard` sit side by side when enabled; the touch keyboard is restored as its own island after the
+  quick-settings rework. IME sub-modes full width (`IME_CMODE_FULLSHAPE`) and Chinese punctuation
+  (`IME_CMODE_SYMBOL`) are read and written through `ImmGetDefaultIMEWnd` / `WM_IME_CONTROL`.
+- **Circular control centre and separate Weather island**: *Settings → Appearance → Control center style* chooses
+  between Default and Circular. Circular draws one round dial on the status island: a top volume arc, a bottom battery
+  arc coloured green/amber/red, and a single centre glyph that shows the network normally or the speaker while muted
+  or changing the volume, with a tooltip for all three readings. Weather is now its own `Island::Weather`
+  (config `islands_version = 3`; existing layouts receive it before the status island) and its panel has an explicit
+  loading/empty state with Refresh and Settings buttons.
+- **Empty apps island**: when no app is pinned or open, the apps island shows the two-tone `Art::Apps` sign (with the
+  Start tooltip) and opens Start on click.
+- **AI limits amber tint on the bar**: the bar rings and the three-ring glyph now lean towards amber when a limit is
+  ahead of its even pace, matching the AI limits panel.
 
 ### Plug-in modules and uAPI (scaffold only)
 
@@ -532,7 +684,7 @@ rustflags = [
 ```
 cargo test --workspace
 cargo build -p smooth-shell --profile fast
-target\fast\smooth.exe --try
+target\fast\velour.exe --try
 ```
 
 Views made up for the new pieces (`--render <view> out.png [light] [de]`):
@@ -555,13 +707,13 @@ cargo run -p smooth-platform --example probe -- preview https://www.rust-lang.or
 cargo run -p smooth-platform --example probe -- ps Write-Output hello
 ```
 
-Views with settings tried out: `target\fast\smooth.exe --render settings-look out.png wall=docs/images/dark.jpg
+Views with settings tried out: `target\fast\velour.exe --render settings-look out.png wall=docs/images/dark.jpg
 accent=monet date=yyyy-MM-dd`, `--render settings-bar out.png floating`, `--render clips out.png`, `--render bar out.png
 ai=trio aidetail=names`, `--render settings-ai out.png ai=trio`, `--render start-folders out.png`.
 
 ## Size, memory and processor
 
-Release build: **4.43 MiB** (upstream v0.6.0: 3.95 MiB; +492.5 KiB for everything in this fork; no new crate in
+Release build: **4.98 MiB** (upstream v0.6.0: 3.95 MiB; +1.03 MiB for everything in this fork; no new crate in
 `Cargo.lock`, `smooth-platform` now uses the workspace's `serde` and `serde_json` for Arke and OpenCode).
 At rest with fresh settings: **≈ 30–33 MiB** private memory and **≈ 2 % of one core**, the same as the upstream binary
 on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFORMANCE.md); check them with
@@ -569,9 +721,12 @@ on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFOR
 
 ## Notes
 
-- Updates look at `IcekingJason/smooth` (`crates/core/src/release.rs`), not upstream, so upstream releases are never
-  installed over this fork. No release has been published from the fork yet; until then the check finds nothing.
+- Updates look at `IcekingJason/Velour` (`crates/core/src/release.rs`), not upstream, so upstream releases are never
+  installed over this fork. Pre-release tags such as `v0.6.1-alpha.1` are published as GitHub pre-releases and are
+  ignored by the in-app updater, which only follows the latest full release.
 - The fork's first batch has new interface texts translated into Simplified and Traditional Chinese; the other
   language files carry the English text as a placeholder so that every catalogue stays complete (the tests check it).
   Better words can replace them a line at a time.
-- `smooth.exe`, the `Smooth` name, `%LOCALAPPDATA%\Smooth` and `SMOOTH_HOME` are unchanged for now.
+- `velour.exe`, the `Velour` name, `%LOCALAPPDATA%\Velour` and `VELOUR_HOME` are the product's identity now; the
+  `smooth-*` crate package names are kept as internal names, and `Smooth` is remembered as the legacy name used by the
+  data migration (`LEGACY_APP`) and for reading the old environment variables.

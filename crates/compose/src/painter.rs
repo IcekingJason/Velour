@@ -120,7 +120,8 @@ impl Shared {
                 Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
             })?;
             f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
-            f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
+            // Words break at spaces; a long name with no spaces breaks mid-word rather than stopping on line one.
+            f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
             if !icon {
                 let dots = self.dwrite.CreateEllipsisTrimmingSign(&f)?;
                 f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
@@ -200,6 +201,91 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+}
+
+#[derive(Clone, Copy)]
+enum PathCmd {
+    Move(f32, f32),
+    Line(f32, f32),
+    Cubic(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// Reads the subset of SVG paths the Fluent icon set uses in its 24 px assets: M, L, H, V, C and Z.
+fn parse_path(d: &str) -> Option<Vec<PathCmd>> {
+    let b = d.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    let mut cmd = 0u8;
+    let mut x = 0.0f32;
+    let mut y = 0.0f32;
+    let (mut sx, mut sy) = (0.0f32, 0.0f32);
+    let skip = |i: &mut usize| {
+        while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n' | b',') {
+            *i += 1;
+        }
+    };
+    let num = |i: &mut usize| -> Option<f32> {
+        skip(i);
+        let start = *i;
+        if *i < b.len() && matches!(b[*i], b'-' | b'+') {
+            *i += 1;
+        }
+        while *i < b.len() && (b[*i].is_ascii_digit() || b[*i] == b'.') {
+            *i += 1;
+        }
+        std::str::from_utf8(&b[start..*i]).ok()?.parse().ok()
+    };
+    loop {
+        skip(&mut i);
+        if i >= b.len() {
+            break;
+        }
+        if b[i].is_ascii_alphabetic() {
+            cmd = b[i];
+            i += 1;
+        } else if cmd == 0 {
+            return None;
+        }
+        match cmd {
+            b'M' => {
+                let nx = num(&mut i)?;
+                let ny = num(&mut i)?;
+                out.push(PathCmd::Move(nx, ny));
+                (x, y, sx, sy) = (nx, ny, nx, ny);
+                // Following pairs are lines.
+                cmd = b'L';
+            }
+            b'L' => {
+                let nx = num(&mut i)?;
+                let ny = num(&mut i)?;
+                out.push(PathCmd::Line(nx, ny));
+                (x, y) = (nx, ny);
+            }
+            b'H' => {
+                let nx = num(&mut i)?;
+                out.push(PathCmd::Line(nx, y));
+                x = nx;
+            }
+            b'V' => {
+                let ny = num(&mut i)?;
+                out.push(PathCmd::Line(x, ny));
+                y = ny;
+            }
+            b'C' => {
+                let (x1, y1, x2, y2, nx, ny) = (num(&mut i)?, num(&mut i)?, num(&mut i)?, num(&mut i)?, num(&mut i)?, num(&mut i)?);
+                out.push(PathCmd::Cubic(x1, y1, x2, y2, nx, ny));
+                (x, y) = (nx, ny);
+            }
+            b'Z' | b'z' => {
+                out.push(PathCmd::Close);
+                (x, y) = (sx, sy);
+                cmd = 0;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -313,6 +399,71 @@ impl<'a> Painter<'a> {
     pub fn ring(&self, x: f32, y: f32, radius: f32, width: f32, value: f32, col: Color, track: Color) {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
+    }
+    /// A filled 24 px icon path, scaled and centred in `area`. The paths come straight from the official
+    /// Fluent UI System Icons assets (the subset they use: M, L, H, V, C and Z).
+    pub fn path_fill(&self, d: &str, area: Rect, col: Color) {
+        if col.a <= 0.0 || area.w <= 0.0 || area.h <= 0.0 || !self.sees(area) {
+            return;
+        }
+        let Some(cmds) = parse_path(d) else { return };
+        let s = area.w.min(area.h) / 24.0;
+        let (ox, oy) = (area.x + (area.w - 24.0 * s) / 2.0, area.y + (area.h - 24.0 * s) / 2.0);
+        let at = |x: f32, y: f32| v2(ox + x * s, oy + y * s);
+        let g = self.path(|sink| unsafe {
+            let mut open = false;
+            for cmd in &cmds {
+                match *cmd {
+                    PathCmd::Move(x, y) => {
+                        if open {
+                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        }
+                        sink.BeginFigure(at(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                        open = true;
+                    }
+                    PathCmd::Line(x, y) => {
+                        if open {
+                            sink.AddLine(at(x, y));
+                        }
+                    }
+                    PathCmd::Cubic(x1, y1, x2, y2, x, y) => {
+                        if open {
+                            sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: at(x1, y1), point2: at(x2, y2), point3: at(x, y) });
+                        }
+                    }
+                    PathCmd::Close => {
+                        if open {
+                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                            open = false;
+                        }
+                    }
+                }
+            }
+            if open {
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
+    /// A straight stroke with round caps, for clock hands and ticks.
+    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, col: Color) {
+        if col.a <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let box_ = rect(x1.min(x2) - width, y1.min(y2) - width, (x1 - x2).abs() + 2.0 * width, (y1 - y2).abs() + 2.0 * width);
+        if !self.sees(box_) {
+            return;
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(x1, y1), D2D1_FIGURE_BEGIN_HOLLOW);
+            s.AddLine(v2(x2, y2));
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
     }
     /// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {

@@ -34,7 +34,7 @@ pub struct Icon {
     /// How many times an icon that came without a usable picture was tried through its program instead.
     tries: u8,
     /// For an icon recovered from Windows' notification settings: the program that owns it. It stands in for a
-    /// program that was already running before Smooth took the tray over and never answered `TaskbarCreated`.
+    /// program that was already running before Velour took the tray over and never answered `TaskbarCreated`.
     pub synthetic: Option<String>,
 }
 
@@ -219,7 +219,7 @@ fn running_processes() -> HashMap<String, Vec<u32>> {
 }
 
 /// Windows 11 remembers every notification-area icon it has seen in `HKCU\Control Panel\NotifyIconSettings`,
-/// with its program and a small PNG snapshot. Programs that were running before Smooth took the tray over and
+/// with its program and a small PNG snapshot. Programs that were running before Velour took the tray over and
 /// ignore `TaskbarCreated` (ZeroTier's tray UI, for one) never send themselves to the new tray; recover their icons
 /// from what Windows remembers for as long as their program is still running and its icon did not arrive on its own.
 pub fn recover_missing(real: &[Icon]) -> Vec<Icon> {
@@ -635,12 +635,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let has_synthetic = host.icons.iter().any(|i| i.synthetic.is_some());
                     let procs = if has_synthetic { Some(running_processes()) } else { None };
                     let present: HashSet<String> = if has_synthetic {
-                        host.icons
-                            .iter()
-                            .filter(|i| i.synthetic.is_none() && i.hwnd != 0)
-                            .filter_map(|i| crate::util::process_path(window_pid(i.hwnd)))
-                            .map(|p| p.to_lowercase())
-                            .collect()
+                        host.icons.iter().filter(|i| i.synthetic.is_none() && i.hwnd != 0).filter_map(|i| crate::util::process_path(window_pid(i.hwnd))).map(|p| p.to_lowercase()).collect()
                     } else {
                         HashSet::new()
                     };
@@ -660,7 +655,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             changed = true;
                         }
                     }
-                    // Programs already running when Smooth took the tray over and ignoring TaskbarCreated never
+                    // Programs already running when Velour took the tray over and ignoring TaskbarCreated never
                     // send their icons; recover them from Windows' own notification settings after the first moment
                     // and check once more after legitimate programs have had time to re-register.
                     if host.ticks == 1 || host.ticks == 4 {

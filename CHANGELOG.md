@@ -1,12 +1,116 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use Velour: what they will notice, in plain words.
 
-## Fork build (unreleased)
+## 0.6.1-alpha.1
 
 ### New
 
+- **Velour first release**: the repository and program are **Velour** now; releases and updates come from
+  `IcekingJason/Velour`. This first pre-release gathers the fork's changes below and the new work in this cycle.
+- **Folders and calmer drag reordering in Start**: drag one pinned tile onto another to make a Windows-style folder
+  tile with a 2 × 2 preview; clicking it opens a popup grid of its apps, and its right-click menu can rename it
+  (the new name is written straight onto the tile) or ungroup it. A dragged tile lifts with a shadow while the others
+  close up and lean away from a thin drop hint on a short spring; dropping settles everyone into place, Escape or
+  dropping outside cancels, Alt+arrows reorder from the keyboard, and reduced motion keeps only the line. The
+  **Recent** page opens from *Show all* and lists up to forty recent files.
+- **Website favicons**: website rows in Search and pinned website tiles in Start show the site's own favicon instead
+  of the globe badge. It is read from the page's declared icon or `/favicon.ico` of the site's origin and kept in the
+  icon cache, so pinned sites keep their faces across restarts and offline; a stale cached face answers when the
+  network is down. Search history and folder previews use the same icon, and the globe remains until one arrives.
+- **Picture previews in Search**: choosing a picture file or a copied picture opens a large preview inside the result's
+  drawer, with the action pills underneath.
+- **Input method island and IME sub-modes**: a separate optional **Input method** button on the bar cycles through the
+  keyboard layouts when more than one is installed, and toggles Chinese/English input when there is one layout with an
+  IME; its right-click menu lists layouts, native/direct mode, full width and Chinese punctuation. The touch keyboard
+  keeps its own button. Quick settings replaces the slim input entry with an *Input method* tile that opens the input
+  page, now also with full-width and punctuation switches.
+- **Three-in-one circular control centre and a separate weather island**: *Settings → Appearance → Control center
+  style* switches the status island between Default and Circular. Circular merges the network, sound and battery icons
+  into one round control whose single glyph chooses between network and volume, whose upper arc shows the current
+  volume, and whose bottom arc shows the battery level in a contrasting colour; hovering shows all three readings.
+  Weather moved out of the status island into an optional **Weather** island next to it (existing layouts get it once),
+  and its panel opens anchored to that weather island; it shows a loading/empty state with a refresh button instead of
+  an empty card when no reading arrived.
+  When the apps island has no apps at all, it shows the two-tone Apps sign and opens Start when clicked.
+- **AI limits lean on the refresh guide**: the bar rings and three-ring glyph also take the amber tint when a limit is
+  ahead of its even pace, matching the AI limits panel.
+- **Velour**: the fork is now called **Velour** — it keeps the soft, smooth-glass idea of its origin while standing on
+  its own, neither Smooth nor a "Smooth Pro". The program is `velour.exe`, its data lives in `%LOCALAPPDATA%\Velour`
+  (`VELOUR_HOME`; the old `SMOOTH_HOME` / `SMOOTH_SCREEN` / `SMOOTH_TEST` names are still honoured), and window classes,
+  UIA and the web user-agent follow the new name. On first start an existing `%LOCALAPPDATA%\Smooth` folder (settings,
+  history, stash, to-do list, calendars, caches) is copied safely into `%LOCALAPPDATA%\Velour` through a temporary
+  folder, leaving the old folder as a backup; if copying fails, Velour keeps using the old folder so nothing is lost.
+  The old autostart entry is moved to Velour, a Claude Code status line naming `smooth.exe` is repointed to this copy,
+  and `--install` cleans the old Smooth shortcut and Installed apps entry. Internal Rust crate names stay `smooth-*`
+  to keep upstream merges small.
+- **Search history and leaner default page**: the empty Search page is now a 3 × 3 grid of the useful trigger tiles
+  (Home, Start and Focus tiles removed) and lists the six most recently applied results below it, with a button to
+  clear them. Each history entry records the result that was opened or run (an app, file, site/web result, control
+  action and so on) with its icon and how to repeat it — not the raw query typed — so clicking one opens that result
+  directly. Entries are de-duplicated case-insensitively, capped at 50 in `search.json`, and can be switched off under
+  *Settings → Start and search → Search history*.
+- **Your search engines**: the custom engines section gets an explicit **Add** button so several engines (each with
+  its own keyword) can be added and kept side by side.
+- **Default bar layout**: the default order is now `apps, pill, tray, status, background, show-desktop, ai` — the
+  desktop layout without the Start and Search islands, whose entries are provided by the Home panel's bottom
+  switcher (both remain available as switches in Settings → Bar).
+- **Icon tab switchers**: Start, Search and Home share a bottom icon-only Start / Search / Home switcher (`Ui::nav_tabs`,
+  centred in Start's footer and reserved below Search and Home), with the active tab raised and tooltips for each name.
+  The tabs draw the Fluent-original two-tone icons (`draw_art` in `crates/shell/src/ui.rs`, paths rendered by
+  `Painter::path_fill`): Home, Clipboard/Stash, Task list/To do, Alert/Bell, Pin and Apps. Home's three-mode
+  Stash / To do / Notifications switcher is icon-only and keeps unread/pending counts in small badges; Start's
+  Pinned / All apps switcher shares the page-title text row and the body slides horizontally when changing pages.
+  Start app labels wrap long unbroken names by emergency break (`DWRITE_WORD_WRAPPING_EMERGENCY_BREAK`).
+- Quick settings (`What::Quick`) are no longer forced to the middle by *Keep floating panels centred* (`[bar] floating_center`); they stay anchored to the status island, while Start, Home, search and the other floating panels still centre.
+- **Standalone date and time panel**: the Home panel's calendar moved into its own popover, opened by the date
+  and time on the status island (or `Calendar` in search). Its left-hand today block (weekday, big day and lunar
+  date) is replaced by a ticking analog clock face drawn directly on the glass (no surrounding card, frame or
+  outer ring): minute and hour ticks, numbers 1–12, hour/minute/accent second hands and a centre hub. The month grid
+  stays on the right with month navigation, Today and the month/week toggle, and the chosen day's events and
+  add-event line stay below. The Home panel again has its week view and agenda as a redundant design, including
+  the *Settings → Home panel → Calendar* switch. Chinese lunar dates come from `crates/core/src/lunar.rs`
+  (1900–2100, leap months included).
+- **AI limits lean on the refresh guide**: the daily-average warning is gone. Instead, when a window is already used past
+  the even pace the vertical guide marks before its reset, its bar leans slightly towards amber as a quiet hint.
+- **Wallpaper changes and virtual desktops**: Velour now watches the settings that name the desktop picture, the themes
+  folder where Windows writes the rendered copy, and the shell's own virtual desktop switch event. Changing the
+  wallpaper or moving to a virtual desktop with a background of its own refreshes the accent, the Monet families, the
+  wallpaper glass and the wallpaper thumbnail; an older reading that arrives late is dropped.
+- **Taskbar/panel tint and component shadow controls**: *Settings → Appearance* gains **Wallpaper tint**
+  (`[look] wall_tint`, 0–1) and **Shadow** (`[look] shadow`, 0–1). Wallpaper tint blends the live/wallpaper glass
+  towards the Monet colour sampled from the desktop wallpaper, with higher values letting that colour intervene more
+  strongly in the bar islands and panels; Shadow scales the shadow behind every bar component and panel.
+- **OpenCode Go readings survive failed refreshes**: when the OpenCode quota request fails (timeout, non-200, expired
+  Console token or a busy database), the last successful accounts stay in the panel instead of disappearing, marked
+  with their last successful update time, and the AI limits header always has a **Refresh** button for an immediate
+  retry. The last good reading is persisted in `%LOCALAPPDATA%\Velour\opencode-limits.json`, and the SQLite reader
+  waits briefly on a busy OpenCode database.
+- **Start is two pages, loaded off the interface thread**: Pinned and recent files are page one; All apps is page two,
+  with the app tree sorted by a worker thread while Start opens and icons asked for only when that page is shown. Icons
+  that only a panel needed are released again when it closes, so Start does not leave its whole catalog resident.
+- **Start letter quick navigation**: clicking a letter heading in All apps fades and shrinks the Start content while
+  the recent, `&`, `#`, A–Z and other-script marks float in from the foreground; choosing one scrolls straight to that
+  section. Folders in the grid lose their redundant count badge and chevron and use Fluent's filled folder glyph. App
+  labels wrap to at most two lines in a fixed-height box, and typing in Start opens Search with the key (or input-method
+  composition) already in the box.
+- **Background apps panel device rings**: CPU, GPU, RAM and C: drive usage as four small rings at the bottom of the panel,
+  updated while the panel is open.
+- **Background apps panel pins page**: the *Show on the bar* pin list lives on a second page of the background apps
+  panel, opened by its *Pin icons* button and returned from with the back arrow; the main panel keeps only the compact
+  icon grid and device rings. The old quick-settings page is gone; *Settings → Bar → Islands → Tray icons → Choose*
+  opens the panel too.
+- **Optional touch keyboard button**: *Settings → Bar → Islands* gains a **Touch keyboard** switch (off by default). Its
+  bar button is a two-tone Fluent keyboard in the same 40 px circle as Start and Search, and toggles Windows' touch
+  keyboard just like the tile in Quick settings.
+- **Taskbar app fallback icon**: an app button whose icon is missing or not loaded yet – common on secondary monitors –
+  shows the two-tone Fluent All apps mark instead of the first letter; the overflow panel does the same.
+- **More Monet colour in Start and Home**: Start gives folders the warm family, files and recent items lime, sites
+  cool and web tiles pink, with alias badges and the account circle in their family tones; Home colours the timer
+  lime (mint while focusing), the Focus button and to-do ticks mint, the Stash / To do / Notifications tabs
+  pink / mint / violet, cycles calendar events through all six families, and tints each tab of the shared
+  Start / Search / Home switcher. Without Monet the same places use the fixed pastels.
 - Search is a panel of its own. A small Search box sits on the bar between the pill and the apps; a click grows the
   panel out of it. Win+S opens it, and so does the box at the top of Start or simply typing while Start is open. The
   empty panel shows a few things to try, one click each. Start itself stays the grid of tiles, recent files and apps.
@@ -40,7 +144,7 @@ those who use Smooth: what they will notice, in plain words.
 - **Icons became reliable and cached on disk**: failed icon loads are retried (up to three tries with short pauses)
   instead of staying a letter forever; Start menu icons whose shell lookup fails fall back to the program behind the
   shortcut; background tray icons whose handle gives no usable picture fall back to the owning program's icon. Found
-  icons are kept under `%LOCALAPPDATA%\Smooth\icon-cache` (14 days fresh, swept after 21) so the next start does not ask
+  icons are kept under `%LOCALAPPDATA%\Velour\icon-cache` (14 days fresh, swept after 21) so the next start does not ask
   the shell for hundreds of app icons again. The cache costs disk, not memory: only icons on screen are held in RAM.
 - **All apps in Start by letter, with folders**: the tile grid stays, but below Pinned and Recent the catalogue is
   sorted under `#` and `A`–`Z` headings. The folders of the Start menu's Programs folder (Accessories, Administrative
@@ -51,12 +155,12 @@ those who use Smooth: what they will notice, in plain words.
 - **Quick settings gained four controls and two second-level pages**: **Mobile hotspot** (a real on/off switch
   through Windows' tethering API when the PC can share its connection, otherwise it opens Windows' hotspot page),
   **HDR** (a real switch for the active displays that support it, through DisplayConfig; otherwise it opens
-  Windows' display page), **Colour profile** and **Touch keyboard** (shows Windows' touch keyboard). The panel keeps
-  its compact height: below the shortcut tiles there is only one slim **IME and input layout** entry card showing
-  the layout in use and the IME mode; clicking it opens a page of its own with the installed keyboard layouts and
-  input methods as choice cards, the active one marked, an **IME mode** switch between native-language input and
-  plain letters for the window you came from, and a button to Windows' language settings. Switching a layout or the
-  IME mode changes that window and the active card follows. **Colour profile** opens its own page too: the display's
+  Windows' display page), **Colour profile** and **Input method**. The panel keeps its compact height: below the
+  shortcut tiles sits the **Input method** tile; clicking it opens a page of its own with the installed keyboard
+  layouts and input methods as choice cards, the active one marked, the **IME mode** switch between native-language
+  input and plain letters for the window you came from, **Full width** and **Chinese punctuation** switches, and a
+  button to Windows' language settings. Switching a layout or an IME mode changes that window and the active card
+  follows. **Colour profile** opens its own page too: the display's
   name, whether HDR is on, and every installed display colour profile as a choice card with the one in effect
   ticked. Picking one makes it the display's default straight away (the HDR profile while HDR is on, the SDR profile
   while it is off), per user and without administrator rights, using the same Windows colour-profile functions as

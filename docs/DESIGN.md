@@ -1,4 +1,4 @@
-# How Smooth works
+# How Velour works
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
@@ -161,7 +161,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start (or `smooth --restore`) finds the file.
+3. If both die, the next start (or `velour --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -186,7 +186,7 @@ reaches it), whether the pointer called it back, whether something of it is open
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
-- To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
+- To notice windows that come close, Velour listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
 ## Moving windows
@@ -203,8 +203,8 @@ The live picture is moved, not registered again, or it would blink with every st
 
 ## Notification-area icons
 
-Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
-passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
+Programs send their icons to the window of class `Shell_TrayWnd`. Velour has one of the same name in front of Explorer's, reads each request, and
+passes it on unchanged, so Explorer stays up to date and takes over without a gap when Velour ends. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
@@ -212,7 +212,7 @@ The parser accepts any bytes without panicking.
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. OpenCode Go is the one source that is asked: with the API key or Console sign-in OpenCode keeps in `opencode.db` (read-only), Smooth requests its usage endpoint (or `/api/go/status`) when limits refresh, and never writes the key anywhere. An
+line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. OpenCode Go is the one source that is asked: with the API key or Console sign-in OpenCode keeps in `opencode.db` (read-only), Velour requests its usage endpoint (or `/api/go/status`) when limits refresh, and never writes the key anywhere. An
 account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
@@ -223,7 +223,7 @@ understand is the same as none.
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
 the time of that file and its write-ahead log: asking Windows for the list takes several calls into another process for every notification in it, which with
-50 of them was all the work an idle Smooth did (`core/looks.rs`). If reading ever stops working, the icon of the app
+50 of them was all the work an idle Velour did (`core/looks.rs`). If reading ever stops working, the icon of the app
 is shown instead.
 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
@@ -235,36 +235,36 @@ Windows has a list of apps and a list of uninstallers, and nothing that ties one
 version, the program the entry shows as its icon, and the folder. A folder that holds several entries proves nothing, and two entries that fit equally
 well are none. Then, and for everything without an entry, the menu leads to *Installed apps* in the settings of Windows.
 
-Packages are removed by Windows directly, games by Steam, and the rest by their own uninstaller. Quite a few of those ask nothing, so Smooth does, and
+Packages are removed by Windows directly, games by Steam, and the rest by their own uninstaller. Quite a few of those ask nothing, so Velour does, and
 names what the entry says: “Git”, not the “Git Bash” that was clicked. As uninstallers copy themselves elsewhere and end at once, the end of the
 process means nothing. An app counts as gone when its entry is, and only then do its pins go.
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Velour looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
+A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `velour.exe` in this repository with a
 SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
+1. The download goes next to the program as `velour.new.exe`, and has to answer `--version` with `Velour x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
-3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+2. The program is renamed to `velour.old.exe`, the new one to `velour.exe`.
+3. `velour.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+4. The new copy deletes `velour.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
+GitHub answers “not found” for a repository that is not public. In that case Velour asks `gh`, GitHub's own command line tool, if it is installed;
+it signs in by itself, and Velour never sees a token.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Velour` (or the folder in `VELOUR_HOME`):
 
 | | |
 |---|---|
@@ -281,13 +281,13 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
-- `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
+- `velour --try` starts beside the taskbar and takes no keys.
+- `velour --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+  `clock`, `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `velour --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
-- `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
-- `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+- `VELOUR_HOME` is the data folder. Two copies with different folders can run at once.
+- `VELOUR_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `VELOUR_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose

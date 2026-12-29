@@ -122,7 +122,18 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
-        copy_out(&f, &d.GetFrame(0)?.cast()?, max)
+        // An icon file holds several sizes; take the biggest, as `load` does.
+        let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
+        for i in 0..d.GetFrameCount()?.min(32) {
+            let fr = d.GetFrame(i)?;
+            let (mut w, mut h) = (0, 0);
+            fr.GetSize(&mut w, &mut h)?;
+            if best.as_ref().is_none_or(|b| w > b.0) {
+                best = Some((w, fr));
+            }
+        }
+        let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
+        copy_out(&f, &fr.cast()?, max)
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {

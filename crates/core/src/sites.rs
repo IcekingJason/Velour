@@ -36,6 +36,18 @@ pub fn host_of(url: &str) -> String {
     s.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
 }
 
+/// The origin of an http(s) address in lower case: `https://host[:port]`, with `http` upgraded to `https` and any
+/// path, query or fragment dropped. `None` for anything that is not an http(s) address.
+pub fn origin_of(url: &str) -> Option<String> {
+    let s = url.trim();
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?.trim();
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("https://{}", host.to_ascii_lowercase()))
+}
+
 fn norm(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -160,6 +172,11 @@ mod tests {
     fn domains_and_ranking() {
         assert_eq!(host_of("https://www.youtube.com/watch?v=1"), "youtube.com");
         assert_eq!(host_of("github.com/x"), "github.com");
+        assert_eq!(origin_of("https://www.YouTube.com/watch?v=1").as_deref(), Some("https://www.youtube.com"));
+        assert_eq!(origin_of("http://example.com/a/b?q=1").as_deref(), Some("https://example.com"));
+        assert_eq!(origin_of("ms-settings:display"), None);
+        assert_eq!(origin_of("C:\\Windows\\notepad.exe"), None);
+        assert_eq!(origin_of(""), None);
         assert_eq!(names("github.com").first(), Some(&"GitHub"));
         // An exact name beats a mere prefix, which beats a tag.
         let exact = score("github", &SITES[2]).unwrap();

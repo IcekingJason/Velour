@@ -24,6 +24,8 @@ pub struct Console {
     pub token: String,
     pub org: String,
     pub server: String,
+    /// The stored token has run out. It is still kept so the account can stay on screen with its last reading.
+    pub expired: bool,
 }
 /// What OpenCode Go can be asked with. Neither field is printed anywhere.
 #[derive(Clone, Default, PartialEq)]
@@ -142,18 +144,18 @@ pub fn agents() -> Option<Vec<Agent>> {
     let mut out = vec![];
     for r in rows {
         let Ok([id, title, directory, idle, busy, outcome, updated]) = <[String; 7]>::try_from(r) else { continue };
-        let row = SessionRow {
-            id,
-            title,
-            directory,
-            idle: idle.parse().unwrap_or(0),
-            busy: busy.parse().unwrap_or(0),
-            outcome,
-            updated: updated.parse().unwrap_or(0),
-        };
+        let row = SessionRow { id, title, directory, idle: idle.parse().unwrap_or(0), busy: busy.parse().unwrap_or(0), outcome, updated: updated.parse().unwrap_or(0) };
         let project = project_of(&row.directory);
         let clean = row.title.trim().replace(['\r', '\n'], " ");
-        let name = if clean.is_empty() { if project.is_empty() { "OpenCode" } else { &project } } else { &clean };
+        let name = if clean.is_empty() {
+            if project.is_empty() {
+                "OpenCode"
+            } else {
+                &project
+            }
+        } else {
+            &clean
+        };
         let phase = opencode_phase(&db, &row, now_ms);
         out.push(Agent { id: row.id, title: name.to_string(), project, run: row.busy.to_string(), phase, source: Source::OpenCode });
     }
@@ -204,13 +206,12 @@ fn read_console(v: &Value, now_ms: i64) -> Option<Console> {
         return None;
     }
     let expires = v.get("expires").or_else(|| v.get("expiresAt")).and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok())).unwrap_or(0);
-    // An expired token cannot be refreshed here; OpenCode refreshes it the next time it runs.
-    if expires > 0 && expires <= now_ms {
-        return None;
-    }
+    // An expired token cannot be refreshed here; OpenCode refreshes it the next time it runs. Keep it known so a
+    // failed refresh keeps the last good numbers instead of looking like the account was removed.
+    let expired = expires > 0 && expires <= now_ms;
     let meta = v.get("metadata");
     let field = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or_default().to_string();
-    Some(Console { token: token.to_string(), org: field("orgID"), server: field("server") })
+    Some(Console { token: token.to_string(), org: field("orgID"), server: field("server"), expired })
 }
 
 /// The API keys and sign-in OpenCode keeps for OpenCode Go. `None` when it has neither or is not here.
@@ -264,6 +265,16 @@ mod tests {
         assert_eq!(tool_phase(&tool("edit", "pending")), Some(Phase::Approval));
         assert_eq!(tool_phase(&tool("shell", "completed")), None);
         assert_eq!(tool_phase("not json"), None);
+    }
+
+    #[test]
+    fn expired_console_tokens_stay_known_as_expired() {
+        let entry = serde_json::json!({"access": "tok", "expires": 1000, "metadata": {"orgID": "org", "server": ""}});
+        let c = read_console(&entry, 2000).unwrap();
+        assert!(c.expired);
+        assert_eq!((c.token.as_str(), c.org.as_str()), ("tok", "org"));
+        assert!(!read_console(&entry, 500).unwrap().expired);
+        assert!(read_console(&serde_json::json!({"access": ""}), 0).is_none());
     }
 
     #[test]

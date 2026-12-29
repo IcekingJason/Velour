@@ -82,6 +82,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             use smooth_core::config::TileKind;
             let tiles = super::start::tiles(st);
             let Some(t) = tiles.get(*index) else { return vec![] };
+            if t.kind == TileKind::Folder {
+                let mut v = vec![i(g::WINDOW, tr("Open"), Act::Open(What::Menu(Menu::TileFolder(*index)))), i(g::EDIT, tr("Rename"), Act::TileRename(*index)), None];
+                if *index > 0 {
+                    v.push(i(g::LEFT, tr("Move left"), Act::TileMove(*index, -1)));
+                }
+                if *index + 1 < tiles.len() {
+                    v.push(i(g::RIGHT, tr("Move right"), Act::TileMove(*index, 1)));
+                }
+                v.push(None);
+                v.push(i(g::FOLDER, tr("Ungroup"), Act::TileUngroup(*index)));
+                v.push(i(g::UNPIN, tr("Remove from Start"), Act::TileRemove(*index)));
+                return v;
+            }
             let mut v = vec![i(g::WINDOW, tr("Open"), super::start::tile_open(t))];
             match t.kind {
                 TileKind::File => {
@@ -91,7 +104,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 TileKind::Site | TileKind::Web => {
                     v.push(i(g::COPY, tr("Copy the link"), Act::Copy(t.target.clone())));
                 }
-                TileKind::App => {}
+                TileKind::App | TileKind::Folder => {}
             }
             v.push(None);
             v.push(i(g::KEY, tr("Set alias…"), Act::TileAlias(*index)));
@@ -105,6 +118,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::UNPIN, tr("Remove from Start"), Act::TileRemove(*index)));
             v
         }
+        Menu::TileFolder(_) => vec![],
         Menu::HitMore(index) => {
             // A row of the search list: what Enter does comes first, the rest under it.
             let Some(h) = st.results.get(*index) else { return vec![] };
@@ -130,7 +144,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Velour"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -152,6 +166,26 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             };
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
+        Menu::Input => {
+            let mut v = vec![];
+            for l in &st.input.layouts {
+                let glyph = if l.hkl == st.input.active { g::CHECK } else { NONE };
+                v.push(i(glyph, &l.name, Act::InputLayout(l.hkl)));
+            }
+            if st.input.has_ime {
+                if !v.is_empty() {
+                    v.push(None);
+                }
+                let label = if st.input.native { tr("Native input") } else { tr("Direct input") };
+                v.push(i(g::KEYBOARD, label, Act::ImeMode(!st.input.native)));
+                v.push(i(if st.input.full_shape { g::CHECK } else { NONE }, tr("Full width"), Act::ImeFullShape(!st.input.full_shape)));
+                v.push(i(if st.input.symbol { g::CHECK } else { NONE }, tr("Chinese punctuation"), Act::ImeSymbol(!st.input.symbol)));
+            }
+            if v.is_empty() {
+                v.push(i(NONE, tr("No input layouts"), Act::None));
+            }
             v
         }
         Menu::Power => vec![
@@ -201,6 +235,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if let Menu::TileFolder(index) = m {
+        let (w, want) = super::start::folder_size(st, *index);
+        // Long folders scroll inside a card no taller than five rows.
+        let cap = 2.0 * super::start::FOLDER_PAD + super::start::FOLDER_HEAD + 5.0 * super::start::FOLDER_CELL_H;
+        return (w, ctx.fit(want.min(cap), 24.0));
+    }
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
@@ -208,6 +248,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if let Menu::TileFolder(index) = m {
+        return super::start::folder_draw(ui, *index);
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, ui.ctx.monitor, m) {

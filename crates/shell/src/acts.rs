@@ -60,7 +60,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps) | What::Calendar)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -87,7 +87,7 @@ impl App {
                 let mut v = crate::views::start::tiles(&self.st);
                 v.retain(|t| !(t.kind == smooth_core::config::TileKind::App && t.target == id));
                 if on {
-                    v.push(Tile { kind: smooth_core::config::TileKind::App, target: id, alias: String::new(), name: String::new() });
+                    v.push(Tile { kind: smooth_core::config::TileKind::App, target: id, alias: String::new(), name: String::new(), items: Vec::new() });
                 }
                 self.save_tiles(v);
             }
@@ -101,10 +101,15 @@ impl App {
                 self.save_tiles(v);
             }
             Act::TileOpen(i) => {
-                if let Some(t) = crate::views::start::tiles(&self.st).get(i) {
-                    let a = crate::views::start::tile_open(t);
-                    self.act(a, at);
+                let Some(t) = crate::views::start::tiles(&self.st).get(i).cloned() else { return };
+                if t.kind == smooth_core::config::TileKind::Folder {
+                    // The folder popup opens beside its tile over the Start panel, without closing Start.
+                    self.st.tile_sel = Some(i);
+                    self.open_menu_from(What::Menu(Menu::TileFolder(i)), at.monitor, at.from);
+                    return;
                 }
+                let a = crate::views::start::tile_open(&t);
+                self.act(a, at);
             }
             Act::TileMove(i, delta) => {
                 let mut v = crate::views::start::tiles(&self.st);
@@ -128,12 +133,36 @@ impl App {
                     self.save_tiles(v);
                 }
             }
+            Act::TileUngroup(i) => {
+                let mut v = crate::views::start::tiles(&self.st);
+                if i < v.len() && v[i].kind == smooth_core::config::TileKind::Folder {
+                    let items = std::mem::take(&mut v[i].items);
+                    if items.is_empty() {
+                        v.remove(i);
+                    } else {
+                        v.splice(i..=i, items);
+                    }
+                    self.st.tile_sel = Some(i);
+                    self.save_tiles(v);
+                }
+            }
             Act::TileAlias(i) => {
                 let v = crate::views::start::tiles(&self.st);
                 let Some(t) = v.get(i) else { return };
                 self.st.tile_edit = Some(i);
                 self.st.drafts.insert(Field::TileAlias, TextBox::new(&crate::views::start::tidy_alias(&t.alias)));
                 self.set_field(Some(Field::TileAlias));
+                self.dirty |= topic::VIEW;
+            }
+            Act::TileRename(i) => {
+                let v = crate::views::start::tiles(&self.st);
+                let Some(t) = v.get(i) else { return };
+                if t.kind != smooth_core::config::TileKind::Folder {
+                    return;
+                }
+                self.st.tile_edit = Some(i);
+                self.st.drafts.insert(Field::TileName, TextBox::new(t.name.trim()));
+                self.set_field(Some(Field::TileName));
                 self.dirty |= topic::VIEW;
             }
             Act::Shell(cmd) => self.run_shell(cmd, at.monitor),
@@ -330,14 +359,66 @@ impl App {
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
+                    self.remember_search(&h);
                     self.act(h.act, at);
                 }
+            }
+            Act::SearchHistory(i) => {
+                if let Some(item) = self.st.search_history.get(i).cloned() {
+                    if let Some(act) = item.act() {
+                        if crate::search::remember(&mut self.st.search_history, item) {
+                            self.unsaved.history = true;
+                            self.after(Tick::Save, 500);
+                            self.dirty |= topic::SEARCH;
+                        }
+                        self.act(act, at);
+                    }
+                }
+            }
+            Act::SearchHistoryClear => {
+                self.st.search_history.clear();
+                self.unsaved.history = true;
+                self.after(Tick::Save, 500);
+                self.dirty |= topic::SEARCH;
             }
             Act::StartFolder(path) => {
                 // Open all apps folder, or close it again; the list keeps its scroll and the sections stay in order.
                 if !self.st.start_open.remove(&path) {
                     self.st.start_open.insert(path);
                 }
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartNav => {
+                if self.st.start_page == StartPage::Apps && self.st.cfg.search.all_apps {
+                    self.st.start_nav ^= true;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::StartPage(page) => {
+                if page == StartPage::Apps && !self.st.cfg.search.all_apps {
+                    return;
+                }
+                if page == StartPage::Recent && !self.st.cfg.search.recent {
+                    return;
+                }
+                self.st.start_page = page;
+                self.st.start_nav = false;
+                self.st.tile_sel = None;
+                if page == StartPage::Apps {
+                    self.ensure_start_sections();
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartJump(target) => {
+                self.st.start_nav = false;
+                self.st.start_page = match target {
+                    StartJump::Recent => StartPage::Recent,
+                    _ => StartPage::Apps,
+                };
+                if self.st.start_page == StartPage::Apps {
+                    self.ensure_start_sections();
+                }
+                self.st.start_scroll = if target == StartJump::Recent { None } else { crate::views::start::jump_y(&self.st, target) };
                 self.dirty |= topic::VIEW;
             }
             Act::SearchExample(text) => {
@@ -380,6 +461,19 @@ impl App {
                 }
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::RefreshWeather => {
+                if self.st.cfg.weather.town.is_some() {
+                    self.later(Tick::Weather, 0);
+                    self.dirty |= topic::WEATHER | topic::VIEW;
+                }
+            }
+            Act::RefreshLimits => {
+                if !self.st.limits_refreshing {
+                    self.st.limits_refreshing = true;
+                    self.dirty |= topic::LIMITS;
+                    self.later(Tick::Limits, 0);
+                }
+            }
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
@@ -489,13 +583,41 @@ impl App {
                     let _ = ime::touch_keyboard();
                 });
             }
+            Act::InputToggle => {
+                let target = self.input_target();
+                let layouts = &self.st.input.layouts;
+                if layouts.len() > 1 {
+                    // With more than one keyboard layout, clicking the button walks through them.
+                    let next = layouts.iter().position(|l| l.hkl == self.st.input.active).map_or(0, |i| (i + 1) % layouts.len());
+                    if let Some(l) = layouts.get(next) {
+                        let hkl = l.hkl;
+                        if ime::switch_layout(target, hkl) {
+                            self.st.input.active = hkl;
+                            self.after(Tick::Input, 180);
+                            self.dirty |= topic::NET | topic::POWER | topic::VIEW;
+                        }
+                    }
+                } else if self.st.input.has_ime {
+                    // A single layout with an IME: the click switches between native input and plain letters.
+                    let native = !self.st.input.native;
+                    if ime::set_ime_mode(target, native) {
+                        self.st.input.native = native;
+                        self.after(Tick::Input, 180);
+                        self.dirty |= topic::NET | topic::POWER | topic::VIEW;
+                    }
+                }
+            }
+            Act::BackgroundPins(on) => {
+                self.st.tray_pins_open = on;
+                self.dirty |= topic::VIEW;
+            }
             Act::InputLayout(hkl) => {
                 let target = self.input_target();
                 if ime::switch_layout(target, hkl) {
                     // Show the choice at once; the real layout and IME mode are read again a moment later.
                     self.st.input.active = hkl;
                     self.after(Tick::Input, 180);
-                    self.dirty |= topic::NET | topic::POWER;
+                    self.dirty |= topic::NET | topic::POWER | topic::VIEW;
                 }
             }
             Act::ImeMode(native) => {
@@ -503,7 +625,23 @@ impl App {
                 if ime::set_ime_mode(target, native) {
                     self.st.input.native = native;
                     self.after(Tick::Input, 180);
-                    self.dirty |= topic::NET | topic::POWER;
+                    self.dirty |= topic::NET | topic::POWER | topic::VIEW;
+                }
+            }
+            Act::ImeFullShape(full) => {
+                let target = self.input_target();
+                if ime::set_ime_full_shape(target, full) {
+                    self.st.input.full_shape = full;
+                    self.after(Tick::Input, 180);
+                    self.dirty |= topic::NET | topic::POWER | topic::VIEW;
+                }
+            }
+            Act::ImeSymbol(symbol) => {
+                let target = self.input_target();
+                if ime::set_ime_symbol(target, symbol) {
+                    self.st.input.symbol = symbol;
+                    self.after(Tick::Input, 180);
+                    self.dirty |= topic::NET | topic::POWER | topic::VIEW;
                 }
             }
             Act::Url(u) => {
@@ -696,6 +834,18 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    /// Remember the result that was applied. Does nothing when history is switched off or the action is not repeatable.
+    pub fn remember_search(&mut self, h: &Hit) {
+        if !self.st.cfg.search.history || self.panel() != Some(&What::Search) {
+            return;
+        }
+        let Some(item) = crate::search::HistoryItem::from_hit(h) else { return };
+        if crate::search::remember(&mut self.st.search_history, item) {
+            self.unsaved.history = true;
+            self.after(Tick::Save, 500);
+            self.dirty |= topic::SEARCH;
+        }
+    }
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
@@ -804,6 +954,20 @@ impl App {
                     }
                 }
                 self.st.drafts.insert(Field::TileAlias, TextBox::default());
+                self.set_field(None);
+                self.dirty |= topic::VIEW | topic::SEARCH;
+            }
+            Field::TileName => {
+                // A folder's own name; empty falls back to the built-in "Folder" label.
+                let name: String = text.chars().take(40).collect();
+                if let Some(i) = self.st.tile_edit.take() {
+                    let mut v = crate::views::start::tiles(&self.st);
+                    if i < v.len() && v[i].kind == smooth_core::config::TileKind::Folder {
+                        v[i].name = name;
+                        self.save_tiles(v);
+                    }
+                }
+                self.st.drafts.insert(Field::TileName, TextBox::default());
                 self.set_field(None);
                 self.dirty |= topic::VIEW | topic::SEARCH;
             }

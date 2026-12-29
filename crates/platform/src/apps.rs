@@ -827,11 +827,7 @@ mod tests {
                 // An uninstaller is not an app: Eagle is left alone, so its folder gives way to the app at the top.
                 folder("Eagle", vec![link("Eagle", r"C:\Eagle\eagle.exe"), link("Uninstall Eagle", r"C:\Eagle\unins.exe")], vec![]),
                 // A vendor folder with the programs in a sub-folder: the programs move up, and a single one moves out.
-                folder(
-                    "Git",
-                    vec![],
-                    vec![folder("Git Tools", vec![link("Git Bash", r"C:\Git\bash.exe"), link("Git GUI", r"C:\Git\gui.exe"), link("Read me", r"C:\Git\readme.txt")], vec![])],
-                ),
+                folder("Git", vec![], vec![folder("Git Tools", vec![link("Git Bash", r"C:\Git\bash.exe"), link("Git GUI", r"C:\Git\gui.exe"), link("Read me", r"C:\Git\readme.txt")], vec![])]),
                 // A folder of nothing Windows lists as an app disappears whole.
                 folder("Empty Co", vec![link("Uninstall", r"C:\Empty\unins.exe")], vec![]),
                 // Hidden chain of one app each: promoted all the way to the top.

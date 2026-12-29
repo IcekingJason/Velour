@@ -15,6 +15,7 @@ extern "system" {
     fn sqlite3_column_blob(st: *mut c_void, i: c_int) -> *const c_void;
     fn sqlite3_column_bytes(st: *mut c_void, i: c_int) -> c_int;
     fn sqlite3_finalize(st: *mut c_void) -> c_int;
+    fn sqlite3_busy_timeout(st: *mut c_void, ms: c_int) -> c_int;
 }
 const READONLY: c_int = 1;
 const ROW: c_int = 100;
@@ -29,6 +30,10 @@ impl Db {
         // It has to be closed even when opening it failed.
         let mut db = Db(null_mut());
         let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
+        if ok {
+            // OpenCode may be writing its database while it is read; wait a little instead of giving up at once.
+            unsafe { sqlite3_busy_timeout(db.0, 3000) };
+        }
         ok.then_some(db)
     }
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the

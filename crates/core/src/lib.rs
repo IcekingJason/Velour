@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod ics;
 pub mod layout;
 pub mod looks;
+pub mod lunar;
 pub mod page;
 pub mod plug;
 pub mod quickadd;
@@ -30,4 +31,6 @@ pub mod usage;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Velour";
+/// The name this program had before: where old data and settings are migrated from.
+pub const LEGACY_APP: &str = "Smooth";

@@ -96,11 +96,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let limit = ctx.keyboard.map_or(ctx.h, |k| k.y - KEY_GAP);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let (top, floor) = if bottom {
-        (MARGIN, (ctx.h - inset).min(limit))
-    } else {
-        (inset, (ctx.h - MARGIN).min(limit))
-    };
+    let (top, floor) = if bottom { (MARGIN, (ctx.h - inset).min(limit)) } else { (inset, (ctx.h - MARGIN).min(limit)) };
     let h = size.1.min((floor - top).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
     let y = if bottom { floor - h } else { inset };
@@ -279,6 +275,7 @@ mod tests {
     fn the_button_for_the_desktop_goes_to_the_corner() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1536.4, 864.0);
+        st.cfg.bar.order.retain(|i| *i != Island::ShowDesktop);
         let before = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.order.push(Island::ShowDesktop);
         let mut after = islands(&st, &sh, &mut ctx, None);

@@ -1,7 +1,7 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
 //!
 //! Ordinary icons (apps, programs, files, Start menu entries) are kept on disk under
-//! `%LOCALAPPDATA%\Smooth\icon-cache` once they have been found, so that the next start does not ask the shell for
+//! `%LOCALAPPDATA%\Velour\icon-cache` once they have been found, so that the next start does not ask the shell for
 //! four hundred icons again. The cache costs disk space, not memory: only the icons a panel shows are held in RAM.
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, image, util, wins};
@@ -19,6 +19,17 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Website icons live under this prefix, followed by the site's origin (`favicon:https://github.com`).
+pub const FAVICON: &str = "favicon:";
+
+/// The cache and picture key for a website's favicon: the origin of `url`, so every page of a site shares its icon.
+pub fn favicon_key(url: &str) -> String {
+    match smooth_core::sites::origin_of(url) {
+        Some(origin) => format!("{FAVICON}{origin}"),
+        None => format!("{FAVICON}{}", url.trim()),
+    }
+}
+
 /// How long a cached app icon is trusted before it is read from the source again.
 const CACHE_FRESH: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// Files older than this are swept from the cache when this process first writes to it.
@@ -27,6 +38,10 @@ const CACHE_MAGIC: &[u8; 4] = b"SMI1";
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+    let px = SIZE.load(Relaxed);
+    if let Some(origin) = key.strip_prefix(FAVICON) {
+        return favicon(key, origin, px);
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }
@@ -47,7 +62,6 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
         return image::load(key, 96).ok();
     }
-    let px = SIZE.load(Relaxed);
     if let Some(p) = read_cache(key, px) {
         return Some(p);
     }
@@ -66,6 +80,100 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         write_cache(key, px, p);
     }
     found
+}
+
+/// A website's icon, kept in the icon cache: fresh for two weeks, and even a stale copy still answers when the
+/// network is down, so pinned sites keep their faces offline.
+fn favicon(key: &str, origin: &str, px: i32) -> Option<Pixels> {
+    let path = cache_path(key, px);
+    if let Some(path) = &path {
+        let fresh = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|age| age <= CACHE_FRESH);
+        if fresh {
+            if let Some(p) = std::fs::read(path).ok().and_then(|b| unpack(&b)) {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(p) = fetch_favicon(origin, px.max(1) as u32) {
+        write_cache(key, px, &p);
+        return Some(p);
+    }
+    let stale = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| unpack(&b))?;
+    write_cache(key, px, &stale);
+    Some(stale)
+}
+
+fn fetch_favicon(url: &str, max: u32) -> Option<Pixels> {
+    let origin = smooth_core::sites::origin_of(url)?;
+    let ico = format!("{origin}/favicon.ico");
+    if let Some(p) = fetch_icon(&ico, max) {
+        return Some(p);
+    }
+    // No plain favicon.ico (or it was not a picture): read the page's head for the icon it names.
+    let page_url = format!("{origin}/");
+    if let Some(html) = fetch_bytes(&page_url, "text/html,application/xhtml+xml") {
+        let text = smooth_platform::web::decode_text(&html);
+        let mut icon = smooth_core::page::preview(&text, &page_url).icon;
+        if let Some(rest) = icon.strip_prefix("http://") {
+            icon = format!("https://{rest}");
+        }
+        if icon.starts_with("https://") && icon != ico {
+            if let Some(p) = fetch_icon(&icon, max) {
+                return Some(p);
+            }
+        }
+    }
+    for path in ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"] {
+        if let Some(p) = fetch_icon(&format!("{origin}{path}"), max) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn fetch_icon(url: &str, max: u32) -> Option<Pixels> {
+    let bytes = fetch_bytes(url, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/*;q=0.8,*/*;q=0.5")?;
+    let p = image::decode(&bytes, max).ok()?;
+    (p.w > 0 && p.h > 0).then_some(p)
+}
+
+/// Fetch a small resource, following up to three `Location` redirects on https.
+fn fetch_bytes(url: &str, accept: &str) -> Option<Vec<u8>> {
+    let mut current = url.to_string();
+    for _ in 0..4 {
+        let r = smooth_platform::web::request("GET", &current, &[("Accept", accept)], None, 768 << 10, &["Location"], 2500, 4000, |_| {}).ok()?;
+        if (200..300).contains(&r.status) {
+            return (!r.body.is_empty()).then_some(r.body);
+        }
+        if !matches!(r.status, 301 | 302 | 303 | 307 | 308) {
+            return None;
+        }
+        current = resolve_location(&current, r.header("Location")?)?;
+    }
+    None
+}
+
+fn resolve_location(base: &str, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return None;
+    }
+    if loc.starts_with("https://") {
+        return Some(loc.to_string());
+    }
+    if let Some(rest) = loc.strip_prefix("//") {
+        return Some(format!("https://{rest}"));
+    }
+    if loc.starts_with("http://") {
+        return Some(loc.to_string());
+    }
+    let origin = smooth_core::sites::origin_of(base)?;
+    if loc.starts_with('/') {
+        return Some(format!("{origin}{loc}"));
+    }
+    let path = base.split(['?', '#']).next().unwrap_or(base);
+    let dir = path.rfind('/').filter(|i| *i >= "https://".len()).map_or_else(|| format!("{origin}/"), |i| path[..=i].to_string());
+    Some(format!("{dir}{loc}"))
 }
 
 /// Where the cached picture of `key` at `px` lives, or `None` for keys that are not cached (notification-area icons,
@@ -177,5 +285,12 @@ mod tests {
         assert!(cache_path("", 64).is_none());
         // A bigger size is a different entry, so a screen at 150% never gets the 64 px picture.
         assert_ne!(cache_path("MSEdge", 64), cache_path("MSEdge", 96));
+        // Website icons are cached under their origin, so every page of a site shares one entry.
+        assert_eq!(favicon_key("https://www.YouTube.com/watch?v=1"), "favicon:https://www.youtube.com");
+        assert_eq!(favicon_key("http://example.com/a"), "favicon:https://example.com");
+        assert!(cache_path(&favicon_key("https://github.com"), 64).is_some());
+        assert_eq!(resolve_location("https://www.youtube.com/favicon.ico", "/s/desktop/icon.png").as_deref(), Some("https://www.youtube.com/s/desktop/icon.png"));
+        assert_eq!(resolve_location("https://github.com/favicon.ico", "//cdn.example.com/i.png").as_deref(), Some("https://cdn.example.com/i.png"));
+        assert_eq!(resolve_location("https://example.com/a/b", "i.png").as_deref(), Some("https://example.com/a/i.png"));
     }
 }

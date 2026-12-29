@@ -57,6 +57,8 @@ choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
+// The look of the status island (control center button) on the bar.
+choice!(ControlCenterStyle { Default, Circular });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -110,8 +112,14 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// Optional island showing the weather and temperature, separate from the status island.
+    Weather,
     Tray,
     ShowDesktop,
+    /// Optional button that toggles Windows' touch keyboard.
+    TouchKeyboard,
+    /// Optional button that toggles the IME and switches input layouts.
+    Input,
 }
 
 impl Island {
@@ -130,8 +138,11 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Weather,
         Island::Tray,
         Island::ShowDesktop,
+        Island::TouchKeyboard,
+        Island::Input,
     ];
     /// The pill and the status island are the bar itself; the apps take what the rest leave. `Start`, `Search` and
     /// `Background` can be switched off in the settings, but are not the ones given up when the bar is crowded.
@@ -157,6 +168,8 @@ pub enum TileKind {
     File,
     /// Any other address.
     Web,
+    /// A folder of tiles, shown as a grid of its previews and opened as a popup.
+    Folder,
 }
 
 /// One tile of the quick-launch grid in Start.
@@ -171,6 +184,20 @@ pub struct Tile {
     /// What the tile says. Empty for apps, which know their own names.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The tiles inside a folder (`TileKind::Folder`), in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Tile>,
+}
+
+impl Tile {
+    /// A plain tile without a folder's contents.
+    pub fn plain(kind: TileKind, target: impl Into<String>, alias: impl Into<String>, name: impl Into<String>) -> Tile {
+        Tile { kind, target: target.into(), alias: alias.into(), name: name.into(), items: vec![] }
+    }
+    /// A folder tile holding these tiles.
+    pub fn folder(name: impl Into<String>, items: Vec<Tile>) -> Tile {
+        Tile { kind: TileKind::Folder, target: String::new(), alias: String::new(), name: name.into(), items }
+    }
 }
 
 /// A pin in the Start grid: a tile, or a bare app id as versions before tiles wrote them.
@@ -185,7 +212,7 @@ impl StartPin {
     /// The tile it stands for. A bare id is an app.
     pub fn tile(&self) -> Tile {
         match self {
-            StartPin::Id(id) => Tile { kind: TileKind::App, target: id.clone(), alias: String::new(), name: String::new() },
+            StartPin::Id(id) => Tile::plain(TileKind::App, id.clone(), "", ""),
             StartPin::Tile(t) => t.clone(),
         }
     }
@@ -239,8 +266,13 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.3 (clear) — 0.95 (nearly solid).
     pub tint: f32,
+    /// 0..1: how strongly live and wallpaper glass takes on colours sampled from the wallpaper (Monet). 0 keeps
+    /// the accent-only tint, 1 lets the wallpaper colour most of it.
+    pub wall_tint: f32,
+    /// 0..1: multiplier on the theme's shadow under the bar islands and panels.
+    pub shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -251,6 +283,9 @@ pub struct Look {
     /// How dates are written in the bar and the panels, in the tokens of `i18n::format_date` (`yyyy-MM-dd`, `ddd d MMM`).
     /// Empty follows the interface language.
     pub date_format: String,
+    /// How the status island on the bar is drawn: the classic weather, status and clock with words, or three round
+    /// icon-only buttons with tooltips.
+    pub control_center: ControlCenterStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,6 +376,8 @@ pub struct SearchCfg {
     pub all_apps: bool,
     /// Ask Bing for what people type after `:`.
     pub suggest: bool,
+    /// Remember the last searches and show the latest six on the empty Search page.
+    pub history: bool,
     /// Id of the file indexer asked first: `windows` (the built-in index), or a registered one such as
     /// `everything` or `arke`. Unknown ids and indexers that cannot answer fall back to Windows.
     pub indexer: String,
@@ -420,6 +457,8 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            wall_tint: 0.5,
+            shadow: 1.0,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -427,6 +466,7 @@ impl Default for Look {
             marquee: true,
             album_colour: true,
             date_format: String::new(),
+            control_center: ControlCenterStyle::Default,
         }
     }
 }
@@ -435,7 +475,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Background, Pill, Search, Start, Apps, Ai],
+            // The fork's default desktop layout: the Home panel's bottom switcher is the way into Start and
+            // Search, so those two islands begin switched off.
+            order: vec![Apps, Pill, Tray, Weather, Status, Background, ShowDesktop, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -452,7 +494,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
-            islands_version: Some(2),
+            islands_version: Some(3),
         }
     }
 }
@@ -468,7 +510,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, suggest: true, indexer: "windows".into(), engines: vec![] }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, suggest: true, history: true, indexer: "windows".into(), engines: vec![] }
     }
 }
 impl Default for Alerts {
@@ -586,7 +628,18 @@ impl Config {
             }
             self.bar.islands_version = Some(2);
         }
+        // The weather moved out of the status island into an island of its own. Existing layouts get it once, right
+        // before the status island; after this version a user can switch it off and it stays off.
+        if self.bar.islands_version.is_some_and(|v| v < 3) {
+            if !self.bar.order.contains(&Island::Weather) {
+                let at = self.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(self.bar.order.len());
+                self.bar.order.insert(at, Island::Weather);
+            }
+            self.bar.islands_version = Some(3);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.wall_tint = if self.look.wall_tint.is_finite() { self.look.wall_tint.clamp(0.0, 1.0) } else { 0.5 };
+        self.look.shadow = if self.look.shadow.is_finite() { self.look.shadow.clamp(0.0, 1.0) } else { 1.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows" | "monet") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -640,8 +693,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
-        assert!(!c.bar.order.contains(&Island::ShowDesktop));
-        c.bar.order.push(Island::ShowDesktop);
+        assert!(!c.bar.order.contains(&Island::Wallpaper));
+        c.bar.order.push(Island::Wallpaper);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -651,15 +704,18 @@ mod tests {
         let old = Config::parse("[bar]\nstart_pins = [\"notepad\", \"steam:10\"]\n");
         let pins = old.bar.start_pins.unwrap();
         assert_eq!(pins, vec![StartPin::Id("notepad".into()), StartPin::Id("steam:10".into())]);
-        assert_eq!(pins[0].tile(), Tile { kind: TileKind::App, target: "notepad".into(), alias: String::new(), name: String::new() });
+        assert_eq!(pins[0].tile(), Tile::plain(TileKind::App, "notepad", "", ""));
         // Tiles come back as tables with just the fields that are set.
         let mut c = Config::default();
-        c.bar.start_pins = Some(vec![StartPin::Tile(Tile { kind: TileKind::Site, target: "https://github.com".into(), alias: "gh".into(), name: "GitHub".into() }), StartPin::Id("notepad".into())]);
+        let folder = Tile::folder("Tools", vec![Tile::plain(TileKind::App, "notepad", "", ""), Tile::plain(TileKind::Site, "https://github.com", "gh", "GitHub")]);
+        c.bar.start_pins = Some(vec![StartPin::Tile(folder.clone()), StartPin::Id("notepad".into())]);
         let text = toml::to_string_pretty(&c).unwrap();
         // Tiles are written as tables, not as bare strings; only a tile without an alias is still a plain id.
         assert!(text.contains("kind = \"site\"") && text.contains("alias = \"gh\""), "{text}");
+        assert!(text.contains("kind = \"folder\"") && text.contains("items = ["), "{text}");
         assert!(text.contains("\"notepad\""), "{text}");
         assert_eq!(Config::parse(&text).bar.start_pins, c.bar.start_pins);
+        assert_eq!(c.bar.start_pins.as_ref().unwrap()[0].tile().items, folder.items);
         assert_eq!(Config::parse("[uapi]\nkey = \"k\"\n").uapi.key, "k");
         assert!(Config::default().search.suggest);
     }
@@ -689,34 +745,47 @@ mod tests {
     }
 
     #[test]
-    fn the_search_box_is_always_on_the_bar_after_the_pill() {
+    fn default_bar_is_the_fork_desktop_layout() {
         let c = Config::default();
-        let order = &c.bar.order;
-        assert_eq!(order.iter().position(|i| *i == Island::Search), order.iter().position(|i| *i == Island::Pill).map(|p| p + 1));
-        assert_eq!(order.iter().position(|i| *i == Island::Start), order.iter().position(|i| *i == Island::Apps).map(|p| p - 1), "Start stands right before the apps by default");
+        assert_eq!(c.bar.order, [Island::Apps, Island::Pill, Island::Tray, Island::Weather, Island::Status, Island::Background, Island::ShowDesktop, Island::Ai]);
         assert!(Island::Search.kept() && Island::Start.kept() && Island::Background.kept());
         assert!(!Island::Search.fixed() && !Island::Start.fixed() && !Island::Background.fixed(), "all three can be switched off in Settings");
-        let bg = order.iter().position(|i| *i == Island::Background).unwrap();
-        assert_eq!(bg, order.iter().position(|i| *i == Island::Status).unwrap() + 1, "the background apps button stands right after the status by default");
-        // Settings written before they existed get each of them once: Search next to the pill, Start before the
-        // apps, Background right after the status.
+        // Settings written before the optional islands existed get each of them once: Search next to the pill, Start
+        // before the apps, Background right after the status.
         let old = Config::parse("[bar]\norder = [\"cpu\", \"pill\", \"apps\", \"status\"]");
-        assert_eq!(old.bar.order, [Island::Cpu, Island::Pill, Island::Search, Island::Start, Island::Apps, Island::Status, Island::Background]);
+        assert_eq!(old.bar.order, [Island::Cpu, Island::Pill, Island::Search, Island::Start, Island::Apps, Island::Weather, Island::Status, Island::Background]);
         let again = Config::parse(&toml::to_string_pretty(&old).unwrap());
         assert_eq!(again.bar.order.iter().filter(|i| **i == Island::Search).count(), 1);
-        assert_eq!(Config::parse("[bar]\norder = [\"pill\"]").bar.order, [Island::Status, Island::Background, Island::Pill, Island::Search, Island::Start, Island::Apps]);
+        assert_eq!(Config::parse("[bar]\norder = [\"pill\"]").bar.order, [Island::Weather, Island::Status, Island::Background, Island::Pill, Island::Search, Island::Start, Island::Apps]);
         // A button the user has dragged somewhere else stays there, and is not added twice.
         let moved = Config::parse("[bar]\norder = [\"start\", \"pill\", \"search\", \"apps\", \"status\"]");
-        assert_eq!(moved.bar.order, [Island::Start, Island::Pill, Island::Search, Island::Apps, Island::Status, Island::Background]);
+        assert_eq!(moved.bar.order, [Island::Start, Island::Pill, Island::Search, Island::Apps, Island::Weather, Island::Status, Island::Background]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&moved).unwrap()).bar.order, moved.bar.order);
         // Once the layout has seen this version, switching Start, Search or the background button off keeps it
-        // off through repair and reload.
+        // off through repair and reload; the weather island is added once before the status island.
         let mut off = Config::parse("[bar]\nislands_version = 2\norder = [\"pill\", \"apps\", \"status\"]");
         off.repair();
         assert_eq!(off.bar.order.iter().filter(|i| matches!(i, Island::Start | Island::Search | Island::Background)).count(), 0);
+        assert!(off.bar.order.contains(&Island::Weather));
         let text = toml::to_string_pretty(&off).unwrap();
-        assert!(text.contains("islands_version = 2"), "{text}");
-        assert_eq!(Config::parse(&text).bar.order, off.bar.order);
+        assert!(text.contains("islands_version = 3"), "{text}");
+        let mut saved = Config::parse(&text);
+        saved.repair();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&saved).unwrap()).bar.order, off.bar.order);
+        // After that version, switching the weather island off keeps it off.
+        let mut no_weather = Config::parse("[bar]\nislands_version = 3\norder = [\"pill\", \"apps\", \"status\"]");
+        no_weather.repair();
+        assert!(!no_weather.bar.order.contains(&Island::Weather));
+    }
+
+    #[test]
+    fn control_center_style_round_trips() {
+        assert_eq!(Config::default().look.control_center, ControlCenterStyle::Default);
+        let c = Config::parse("[look]\ncontrol_center = \"circular\"\n");
+        assert_eq!(c.look.control_center, ControlCenterStyle::Circular);
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.look.control_center, ControlCenterStyle::Circular);
+        assert_eq!(Config::parse("[look]\ncontrol_center = \"round\"\n").look.control_center, ControlCenterStyle::Default);
     }
 
     #[test]
@@ -741,7 +810,8 @@ mod tests {
         c.bar.order.rotate_left(1);
         c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
+        let at = c.bar.order.iter().position(|i| *i == Island::Tray).unwrap();
+        assert_eq!(c.bar.order.get(at + 1), Some(&Island::Status), "the tray goes back right before the status island");
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
     #[test]
@@ -796,5 +866,14 @@ mod tests {
         assert_eq!(c.look.date_format.chars().count(), 64);
         let c = Config::parse("[look]\ndate_format = \"  d MMM  \"\n");
         assert_eq!(c.look.date_format, "d MMM");
+    }
+    #[test]
+    fn wallpaper_tint_and_shadow_are_clamped_settings() {
+        let c = Config::parse("[look]\nwall_tint = 9.0\nshadow = -2.0\ntint = 0.5\n");
+        assert_eq!((c.look.wall_tint, c.look.shadow, c.look.tint), (1.0, 0.0, 0.5));
+        let c = Config::parse("[look]\nwall_tint = \"lots\"\nshadow = \"deep\"\n");
+        assert_eq!((c.look.wall_tint, c.look.shadow), (0.5, 1.0));
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((saved.look.wall_tint, saved.look.shadow), (0.5, 1.0));
     }
 }

@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use serde::{Deserialize, Serialize};
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase, Source};
 use smooth_core::color::{Color, Palette};
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// The standalone date, time and calendar panel, opened from the date on the bar.
+    Calendar,
     Start,
     /// Search on its own: the box, the results and the card next to them. Grows out of the search box on the bar.
     Search,
@@ -58,7 +61,6 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
-    Tray,
     Wifi,
     Bluetooth,
     Sound,
@@ -75,6 +77,8 @@ pub enum Menu {
     StartApp(String),
     /// One tile of the quick-launch grid in Start, by its place there.
     Tile(usize),
+    /// A folder pinned to Start, as a popup grid of its tiles.
+    TileFolder(usize),
     /// Everything that can be done with one row of the search list, by its place there.
     HitMore(usize),
     /// Asks first: many uninstallers do not.
@@ -84,6 +88,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// Installed keyboard layouts and the IME conversion mode, from the input island.
+    Input,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -138,6 +144,8 @@ pub enum Field {
     Module,
     /// The alias of a quick-launch tile, while it is being written.
     TileAlias,
+    /// The name of a folder pinned in Start, while it is being written.
+    TileName,
     /// A web engine of the user's own, while it is being added: its keyword, its name and its address format.
     EngineKey,
     EngineName,
@@ -151,6 +159,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    WallTint,
+    Shadow,
     IconSize,
 }
 
@@ -165,6 +175,48 @@ pub enum Session {
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
+
+/// Where a dragged Start tile would land: between two tiles (`Gap`, an index among the other tiles), or merged into
+/// another tile or folder (`Merge`, its original index).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileDrop {
+    Gap(usize),
+    Merge(usize),
+}
+/// A quick-launch tile being dragged, or settling after a drop or a cancel. All positions are in the body's content
+/// units: the pointer's place, and where inside the lifted tile it holds it.
+#[derive(Clone, Debug)]
+pub struct TileDrag {
+    pub tiles: Vec<Tile>,
+    pub from: usize,
+    pub grip: (f32, f32),
+    pub pointer: (f32, f32),
+    pub over: Option<TileDrop>,
+    pub settling: bool,
+    pub cancel: bool,
+    /// The result once a drop settles, or `None` when it was cancelled.
+    pub result: Option<Vec<Tile>>,
+}
+
+/// Which page of Start is showing: pinned tiles and recent files, all apps, or every recent file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StartPage {
+    #[default]
+    Home,
+    Apps,
+    /// The second-level page listing every recent file, up to 40.
+    Recent,
+}
+
+/// Where a quick-navigation choice of Start's All apps jumps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StartJump {
+    Recent,
+    Symbols,
+    Hash,
+    Letter(char),
+    Other,
+}
 
 /// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,10 +239,18 @@ pub enum Act {
     Hdr(bool),
     /// Show the touch keyboard.
     TouchKeyboard,
-    /// Switch the window Smooth came from to this keyboard layout / input method (HKL).
+    /// Switch the background apps panel between its icon grid and the pin-list page.
+    BackgroundPins(bool),
+    /// Switch the window Velour came from to this keyboard layout / input method (HKL).
     InputLayout(isize),
     /// Turn the IME conversion mode on (native input) or off (plain letters).
     ImeMode(bool),
+    /// Turn full-width characters on or off in the IME.
+    ImeFullShape(bool),
+    /// Turn Chinese/native punctuation on or off in the IME.
+    ImeSymbol(bool),
+    /// Toggle the IME mode when there is one, otherwise switch to the next keyboard layout.
+    InputToggle,
     /// Make this colour profile (a file name in the colour directory) the display's default.
     ColorProfile(String),
     App(String),
@@ -235,6 +295,9 @@ pub enum Act {
     Agent(Source, String),
     NoteDismiss(u32),
     NotesClear,
+    /// Open the item that was applied from a past search, or empty the search history.
+    SearchHistory(usize),
+    SearchHistoryClear,
     CopyCode,
     Day(Date),
     Month,
@@ -255,12 +318,22 @@ pub enum Act {
     TileMove(usize, isize),
     /// Take a tile off the grid.
     TileRemove(usize),
+    /// Put a folder's tiles back on the grid in its place.
+    TileUngroup(usize),
     /// Put this tile on the quick-launch grid, or take it off when it is already there.
     TilePin(Tile),
     /// Write another trigger alias for a tile.
     TileAlias(usize),
+    /// Rename a folder pinned to Start.
+    TileRename(usize),
     /// Open or close a folder of the Start menu's All apps list, by its path (`Accessories`, `Developer/Tools`).
     StartFolder(String),
+    /// Show or hide the letter quick-navigation overlay of Start's All apps page.
+    StartNav,
+    /// Jump to a part of Start and put the quick-navigation overlay away.
+    StartJump(StartJump),
+    /// Switch Start between its pinned/recent page and its all-apps page.
+    StartPage(StartPage),
     /// Open or copy a row of the module panel, or choose one of its chips.
     ModuleItem(usize),
     ModuleChip(usize),
@@ -269,6 +342,10 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    /// Ask the weather source for a fresh answer now.
+    RefreshWeather,
+    /// Ask the AI limits sources, OpenCode Go included, to answer again now.
+    RefreshLimits,
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -297,15 +374,17 @@ pub enum Act {
     RestartExplorer,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum IconRef {
     Glyph(char),
     App(String),
     File(String),
+    /// A website, showing the favicon of its origin when one was fetched (and kept in the icon cache).
+    Site(String),
 }
 
 /// What colour a kind of result leans to in the list: its chip, its icon tile and the matched letters.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tint {
     #[default]
     Accent,
@@ -316,6 +395,8 @@ pub enum Tint {
     Pink,
     Mint,
     Violet,
+    /// The second family, between warm and mint: folders and files in Start, timers in Home.
+    Lime,
 }
 
 #[derive(Clone)]
@@ -475,7 +556,7 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
-    /// Mobile hotspot state, HDR state, and the input layouts / IME mode of the window Smooth came from.
+    /// Mobile hotspot state, HDR state, and the input layouts / IME mode of the window Velour came from.
     pub hotspot: os::hotspot::Status,
     pub hdr: os::display::Hdr,
     pub input: os::ime::Input,
@@ -511,11 +592,17 @@ pub struct State {
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    /// An AI limits refresh was asked for by hand and its answer has not come back yet.
+    pub limits_refreshing: bool,
+    /// The background apps panel shows its "Show on the bar" pin list instead of the icon grid.
+    pub tray_pins_open: bool,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// The last results applied from Search, newest first (at most `smooth_core::search::HISTORY_MAX`).
+    pub search_history: Vec<crate::search::HistoryItem>,
     pub timer: Option<Timer>,
     /// The words `suggest` was last asked for, and what Bing said.
     pub suggest: Option<(String, Vec<String>)>,
@@ -530,10 +617,18 @@ pub struct State {
     pub tile_edit: Option<usize>,
     /// The Start menu folders opened in All apps, by their path (`Accessories`, `Developer/Tools`).
     pub start_open: HashSet<String>,
-    /// The sorted All apps tree, kept between repaints until the app list or language changes.
+    /// Which page of Start is showing.
+    pub start_page: StartPage,
+    /// The sorted All apps tree, built in the background and kept until the app list or language changes.
     pub start_sections: RefCell<Option<(String, crate::views::start::Sections)>>,
-    /// The order of the quick-launch tiles being tried out while one is dragged.
-    pub tile_drag: Option<Vec<Tile>>,
+    /// A background build of the All apps tree that has not come back yet: its turn and language tag.
+    pub start_sections_loading: RefCell<Option<(u64, String)>>,
+    /// A scroll wanted after switching pages (`Some(y)`), applied once the new page has been laid out.
+    pub start_scroll: Option<f32>,
+    /// Whether Start's letter quick-navigation overlay is showing.
+    pub start_nav: bool,
+    /// The quick-launch tile being dragged or settling, with the order being tried out.
+    pub tile_drag: Option<TileDrag>,
     /// The tile chosen with the keyboard, if any.
     pub tile_sel: Option<usize>,
     /// In the Search list: which action pill of the chosen row's drawer has the arrows, if any (`None`: the row).
@@ -567,7 +662,7 @@ impl State {
         let monet_palette: [Color; 6] = std::array::from_fn(|i| Color::from_hsl(210.0 + i as f32 * 60.0, 0.35, 0.66));
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: Palette::new(true, accent, cfg.look.tint).with_wall_tint(accent, cfg.look.wall_tint),
             cfg,
             look,
             accent,
@@ -625,11 +720,14 @@ impl State {
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            limits_refreshing: false,
+            tray_pins_open: false,
             github: vec![],
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            search_history: vec![],
             timer: None,
             suggest: None,
             module: None,
@@ -639,7 +737,11 @@ impl State {
             shell_token: 0,
             tile_edit: None,
             start_open: HashSet::new(),
+            start_page: StartPage::Home,
             start_sections: RefCell::new(None),
+            start_sections_loading: RefCell::new(None),
+            start_scroll: None,
+            start_nav: false,
             tile_drag: None,
             tile_sel: None,
             hit_action: None,

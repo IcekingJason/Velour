@@ -193,7 +193,10 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Weather => tr("Weather"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::TouchKeyboard => tr("Touch keyboard"),
+        Island::Input => tr("Input method"),
         Island::Background => tr("Apps in the background"),
     }
 }
@@ -229,7 +232,20 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            if let Some(q) = l.row(tr("Wallpaper tint"), tr("How much wallpaper Monet colour tints the glass"), 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, cfg.look.wall_tint, None, tr("Wallpaper tint"), Slide::WallTint);
+            }
+            if let Some(q) = l.row(tr("Shadow"), tr("How strong the shadow under the bar and panels is"), 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                l.ui.slider(r, cfg.look.shadow, None, tr("Shadow"), Slide::Shadow);
+            }
             accent(l);
+            l.pick(
+                tr("Control center style"),
+                tr("Style of the status island on the bar"),
+                picks!(cfg.look.control_center, look.control_center; tr("Default") => ControlCenterStyle::Default, tr("Circular") => ControlCenterStyle::Circular),
+            );
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Date and time"));
             l.field(tr("Date format"), tr("Empty follows the language; tokens yyyy, MMM, dd, dddd"), Field::DateFormat, "yyyy-MM-dd");
@@ -272,7 +288,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Background));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 // Start, Search and the background apps button are switches too, like the widgets.
                 let on = cfg.bar.order.contains(&i);
@@ -337,6 +353,7 @@ fn rows(l: &mut List, p: Page) {
                 .collect();
             l.choose(tr("File search"), sub, &choices);
             l.toggle(tr("Search suggestions"), "", cfg.search.suggest, |c| c.search.suggest ^= true);
+            l.toggle(tr("Search history"), tr("Keeps the last 50 applied results and shows the latest six"), cfg.search.history, |c| c.search.history ^= true);
             l.section(tr("Your search engines"));
             for e in &cfg.search.engines {
                 let key = e.keyword.clone();
@@ -346,6 +363,7 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("Keyword"), "", Field::EngineKey, "gh");
             l.field(tr("Name (optional)"), "", Field::EngineName, "GitHub");
             l.field(tr("Address"), tr("{query} stands for what you type"), Field::EngineUrl, "https://…?q={query}");
+            l.button(tr("Add search engine"), tr("You can add more than one; each uses its own keyword"), tr("Add"), Act::Submit(Field::EngineUrl));
             l.note(tr("Type the keyword, a space, then the words."));
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
@@ -510,7 +528,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when Velour closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
@@ -523,7 +541,7 @@ fn rows(l: &mut List, p: Page) {
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("Velour {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),

@@ -16,8 +16,6 @@ const PAD: f32 = 16.0;
 const SHORTCUT_ROWS: usize = 3;
 /// The IME and input layout page: the height of one layout, IME or colour profile row.
 const INPUT_ROW: f32 = 38.0;
-/// The slim entry in the main panel that opens the IME and input layout page (its card is 44 px, inset 2 px).
-const INPUT_ENTRY: f32 = 48.0;
 /// The colour profile page: the display and mode caption, and the heading over its list of profiles.
 const COLOR_CAPTION: f32 = 50.0;
 const COLOR_HEAD: f32 = 28.0;
@@ -29,14 +27,10 @@ fn has_ime_row(st: &State) -> bool {
     st.input.has_ime && !st.input.layouts.is_empty()
 }
 fn input_page_rows(st: &State) -> usize {
-    st.input.layouts.len() + usize::from(has_ime_row(st))
+    st.input.layouts.len() + if has_ime_row(st) { 3 } else { 0 }
 }
 
-fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
-}
-
-fn tray_label(st: &State, i: usize) -> String {
+pub(super) fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
         tr("App in the background").to_string()
@@ -75,16 +69,13 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + shortcuts_height() + INPUT_ENTRY + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + shortcuts_height() + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
-        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
         Quick::Input => ctx.fit(PAD * 2.0 + 48.0 + input_page_rows(st).max(1) as f32 * INPUT_ROW + 10.0 + 36.0, 24.0),
-        Quick::Color => {
-            ctx.fit(PAD * 2.0 + 48.0 + COLOR_CAPTION + COLOR_HEAD + st.profiles.profiles.len().max(1) as f32 * INPUT_ROW + 10.0 + 36.0, 24.0)
-        }
+        Quick::Color => ctx.fit(PAD * 2.0 + 48.0 + COLOR_CAPTION + COLOR_HEAD + st.profiles.profiles.len().max(1) as f32 * INPUT_ROW + 10.0 + 36.0, 24.0),
     };
     (W, ctx.fit(h, 24.0))
 }
@@ -93,16 +84,6 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
-        Quick::Tray => {
-            let mut a = a;
-            head(ui, &mut a, tr("Show on the bar"), None);
-            let n = tray(ui.st).len();
-            if n == 0 {
-                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
-            } else {
-                ui.out.body = Some((a, n as f32 * 46.0));
-            }
-        }
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Sound => {
@@ -248,8 +229,6 @@ fn main(ui: &mut Ui, mut a: Rect) {
     } else {
         shortcuts(ui, tiles);
     }
-    // The slim entry opens the IME and input layout page; the layouts and IME mode live there, not in this panel.
-    input_entry(ui, a.cut_top(INPUT_ENTRY).inset(0.0, 2.0));
     let mut foot = a.cut_top(36.0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
@@ -303,7 +282,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::WIFI[4], tr("Mobile hotspot"), hs_on, hs_act, Tint::Cool),
         (g::SCREEN, "HDR", hdr_on, hdr_act, Tint::Warm),
         (g::BRUSH, tr("Colour profile"), None, Act::Open(What::Quick(Quick::Color)), Tint::Pink),
-        (g::KEYBOARD, tr("Touch keyboard"), None, Act::TouchKeyboard, Tint::Mint),
+        (g::KEYBOARD, tr("Input method"), None, Act::Open(What::Quick(Quick::Input)), Tint::Cool),
     ];
     let mut it = tiles.into_iter();
     for _ in 0..SHORTCUT_ROWS {
@@ -321,23 +300,38 @@ fn layout_row(ui: &mut Ui, r: Rect, l: &Layout, active: bool) {
     choice(ui, r, &l.name, active, Act::InputLayout(l.hkl));
 }
 
-/// The IME conversion mode as a card: native input (Chinese, Japanese, Korean) against plain letters, with a switch.
-fn ime_row(ui: &mut Ui, r: Rect, native: bool) {
+/// One switch card on the input page: a title, its value beside the switch and the action that flips it.
+fn mode_row(ui: &mut Ui, r: Rect, title: &str, value: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 12.0, c.card);
     let mut a = r.inset(14.0, 0.0);
     let sw = a.cut_right(54.0).center(38.0, 20.0);
-    let value = if native { tr("Native input") } else { tr("Direct input") };
     let vw = ui.p.measure(value, 12.0, 400) + 8.0;
     ui.right(value, a.cut_right(vw), 12.0, 400, c.dim);
-    ui.text(tr("IME mode"), a, 13.0, 400, c.text);
-    ui.p.fill(sw, 10.0, if native { c.accent } else { c.track });
-    if !native {
+    ui.text(title, a, 13.0, 400, c.text);
+    ui.p.fill(sw, 10.0, if on { c.accent } else { c.track });
+    if !on {
         ui.p.stroke(sw, 10.0, 1.0, c.line);
     }
-    let x = if native { sw.right() - 10.0 } else { sw.x + 10.0 };
-    ui.p.circle(x, sw.cy(), 7.0, if native { c.on_accent } else { c.dim });
-    ui.spot(r, &format!("{}: {value}", tr("IME mode")), 12.0, Act::ImeMode(!native)).role = Role::Toggle(native);
+    let x = if on { sw.right() - 10.0 } else { sw.x + 10.0 };
+    ui.p.circle(x, sw.cy(), 7.0, if on { c.on_accent } else { c.dim });
+    ui.spot(r, &format!("{title}: {value}"), 12.0, act).role = Role::Toggle(on);
+}
+
+/// The IME conversion modes and their sub-modes: native input, character width and punctuation.
+fn ime_row(ui: &mut Ui, r: Rect, input: &smooth_platform::ime::Input) {
+    let value = if input.native { tr("Native input") } else { tr("Direct input") };
+    mode_row(ui, r, tr("IME mode"), value, input.native, Act::ImeMode(!input.native));
+}
+
+fn full_shape_row(ui: &mut Ui, r: Rect, input: &smooth_platform::ime::Input) {
+    let value = if input.full_shape { tr("On") } else { tr("Off") };
+    mode_row(ui, r, tr("Full width"), value, input.full_shape, Act::ImeFullShape(!input.full_shape));
+}
+
+fn symbol_row(ui: &mut Ui, r: Rect, input: &smooth_platform::ime::Input) {
+    let value = if input.symbol { tr("On") } else { tr("Off") };
+    mode_row(ui, r, tr("Chinese punctuation"), value, input.symbol, Act::ImeSymbol(!input.symbol));
 }
 
 /// Cuts `s` with an ellipsis so that it fits in `width` at this size and weight.
@@ -370,36 +364,6 @@ fn profile_label(name: &str) -> String {
     name.to_string()
 }
 
-/// The slim card in the main panel for the IME and input layout page: its name, the layout in use and the IME mode.
-fn input_entry(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let title = tr("IME and input layout");
-    let mut sub = st.input.layouts.iter().find(|l| l.hkl == st.input.active).map(|l| l.name.clone()).unwrap_or_default();
-    if st.input.has_ime {
-        let mode = if st.input.native { tr("Native input") } else { tr("Direct input") };
-        if sub.is_empty() {
-            sub = mode.to_string();
-        } else {
-            sub = format!("{sub} · {mode}");
-        }
-    }
-    if sub.is_empty() {
-        sub = tr("No input layouts").to_string();
-    }
-    ui.p.fill(r, 12.0, c.card);
-    let mut a = r.inset(12.0, 0.0);
-    let badge = a.cut_left(28.0).center(28.0, 28.0);
-    let tone = super::search::tint_color(&c, Tint::Cool);
-    ui.p.fill(badge, 8.0, super::search::soft(&c, tone, 0.26));
-    ui.p.icon(g::KEYBOARD, badge, 14.0, if c.dark { tone } else { c.text });
-    a.cut_left(10.0);
-    ui.p.icon(g::RIGHT, a.cut_right(18.0), 11.0, c.dim);
-    ui.text(title, rect(a.x, a.y + 5.0, a.w, 18.0), 13.0, 500, c.text);
-    let sub = ellipsize(ui, &sub, 11.5, 400, a.w);
-    ui.text(&sub, rect(a.x, a.y + 23.0, a.w, 16.0), 11.5, 400, c.dim);
-    ui.spot(r, &format!("{title}: {sub}"), 12.0, Act::Open(What::Quick(Quick::Input)));
-}
-
 /// The page for choosing the display's colour profile: the profiles installed for displays, the one in effect now
 /// ticked, and Windows' Color Management for anything more (adding profiles, calibration).
 fn colour_page(ui: &mut Ui, mut a: Rect) {
@@ -409,11 +373,7 @@ fn colour_page(ui: &mut Ui, mut a: Rect) {
     let display = if st.profiles.display.is_empty() { tr("This display") } else { st.profiles.display.as_str() };
     let shown = ellipsize(ui, display, 13.5, 600, cap.w - 4.0);
     ui.text(&shown, rect(cap.x + 2.0, cap.y, cap.w - 4.0, 20.0), 13.5, 600, c.text);
-    let hint = if st.profiles.advanced {
-        tr("HDR is on: choosing sets this display's HDR profile")
-    } else {
-        tr("HDR is off: choosing sets this display's SDR profile")
-    };
+    let hint = if st.profiles.advanced { tr("HDR is on: choosing sets this display's HDR profile") } else { tr("HDR is off: choosing sets this display's SDR profile") };
     let hint = ellipsize(ui, hint, 11.5, 400, cap.w - 4.0);
     ui.text(&hint, rect(cap.x + 2.0, cap.y + 21.0, cap.w - 4.0, 18.0), 11.5, 400, c.dim);
     let list_head = a.cut_top(COLOR_HEAD);
@@ -539,21 +499,6 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
-        Quick::Tray => {
-            for i in tray(st) {
-                let r = a.cut_top(46.0).inset(0.0, 2.0);
-                let key = st.tray[i].pin_key.clone();
-                let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
-                ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
-                let mut row = r.inset(12.0, 0.0);
-                ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
-                row.cut_left(10.0);
-                row.cut_right(54.0);
-                ui.text(&label, row, 13.0, 500, c.text);
-            }
-        }
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
@@ -611,7 +556,9 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 layout_row(ui, a.cut_top(INPUT_ROW).inset(0.0, 2.0), l, l.hkl == st.input.active);
             }
             if has_ime_row(st) {
-                ime_row(ui, a.cut_top(INPUT_ROW).inset(0.0, 2.0), st.input.native);
+                ime_row(ui, a.cut_top(INPUT_ROW).inset(0.0, 2.0), &st.input);
+                full_shape_row(ui, a.cut_top(INPUT_ROW).inset(0.0, 2.0), &st.input);
+                symbol_row(ui, a.cut_top(INPUT_ROW).inset(0.0, 2.0), &st.input);
             }
         }
         Quick::Color => {
@@ -695,6 +642,8 @@ mod tests {
             active: 1,
             has_ime: true,
             native: true,
+            full_shape: false,
+            symbol: true,
         };
         assert_eq!(size(&st, ctx, Quick::Main), short_main, "more layouts never make the main panel taller");
         assert!(size(&st, ctx, Quick::Input).1 > short_page.1, "they make the input page taller");

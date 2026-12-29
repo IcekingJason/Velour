@@ -114,7 +114,7 @@ pub enum Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -149,11 +149,30 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+/// The shape of the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Arrow,
+    Text,
+    /// Over something that can be dragged.
+    Hand,
+    /// While dragging: the pointer taking the thing with it.
+    Move,
+}
+fn cursor_handle(kind: Cursor) -> Option<HCURSOR> {
+    let id = match kind {
+        Cursor::Arrow => IDC_ARROW,
+        Cursor::Text => IDC_IBEAM,
+        Cursor::Hand => IDC_HAND,
+        Cursor::Move => IDC_SIZEALL,
+    };
+    unsafe { LoadCursorW(None, id).ok() }
+}
+/// Set the pointer's shape.
+pub fn set_cursor(kind: Cursor) {
+    if CURSOR.replace(kind) != kind {
+        if let Some(c) = cursor_handle(kind) {
+            unsafe {
                 SetCursor(Some(c));
             }
         }
@@ -161,7 +180,7 @@ pub fn text_cursor(on: bool) {
 }
 
 fn call_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
+    unsafe { RegisterWindowMessageW(w!("VelourShellCall")) }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -270,7 +289,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                if let Some(c) = cursor_handle(CURSOR.get()) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);
@@ -373,8 +392,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-pub const CLASS: PCWSTR = w!("SmoothShell");
-const HOST: PCWSTR = w!("SmoothShellHost");
+pub const CLASS: PCWSTR = w!("VelourShell");
+const HOST: PCWSTR = w!("VelourShellHost");
 
 pub fn register() -> Result<()> {
     unsafe {

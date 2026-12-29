@@ -1,13 +1,34 @@
-//! The desktop picture: which it is, what it looks like, and changing it.
+//! The desktop picture: which it is, what it looks like, changing it, and hearing when it changes.
 use crate::image::{self, Pixels};
-use crate::util::take;
+use crate::util::{reg_text, take};
+use crate::Post;
+use std::cell::RefCell;
 use windows::core::*;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET};
+use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, EVENT_SYSTEM_DESKTOPSWITCH, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS};
 
 fn desktop() -> Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
+}
+
+fn expand(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut buf)) } as usize;
+    if n == 0 || n > buf.len() {
+        s.to_string()
+    } else {
+        String::from_utf16_lossy(&buf[..n.saturating_sub(1)])
+    }
 }
 
 /// The picture shown at a point of the desktop, or a plain colour if there is none.
@@ -33,6 +54,16 @@ pub fn current(x: i32, y: i32) -> Picture {
             }
             if path.is_empty() {
                 path = d.GetWallpaper(PCWSTR::null()).map(take).unwrap_or_default();
+            }
+            // A virtual desktop with a background of its own may leave the per-monitor query empty; the current
+            // desktop's recorded picture is the next best answer.
+            if path.is_empty() {
+                if let Some(p) = reg_text(HKEY_CURRENT_USER, r"Control Panel\Desktop", "Wallpaper") {
+                    let p = expand(&p);
+                    if !p.is_empty() && std::path::Path::new(&p).is_file() {
+                        path = p;
+                    }
+                }
             }
             if !path.is_empty() && std::path::Path::new(&path).is_file() {
                 return Ok(Picture::File(path));
@@ -114,4 +145,116 @@ pub fn choices(max: usize) -> Vec<String> {
     }
     out.truncate(max);
     out
+}
+
+/// What tells us a wallpaper may have changed: a registry setting, or a folder whose files changed.
+struct Source {
+    handle: HANDLE,
+    key: Option<HKEY>,
+    dir: bool,
+}
+impl Source {
+    fn key(path: &str) -> Option<Source> {
+        unsafe {
+            let mut k = HKEY::default();
+            RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_NOTIFY | KEY_READ, &mut k).ok().ok()?;
+            let Ok(event) = CreateEventW(None, false, false, None) else {
+                let _ = RegCloseKey(k);
+                return None;
+            };
+            let s = Source { handle: event, key: Some(k), dir: false };
+            if RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, Some(event), true).is_ok() {
+                Some(s)
+            } else {
+                None
+            }
+        }
+    }
+    fn dir(path: &std::path::Path) -> Option<Source> {
+        unsafe {
+            let h = FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE).ok()?;
+            (!h.is_invalid()).then_some(Source { handle: h, key: None, dir: true })
+        }
+    }
+    fn arm(&self) -> bool {
+        unsafe {
+            if self.dir {
+                FindNextChangeNotification(self.handle).is_ok()
+            } else {
+                RegNotifyChangeKeyValue(self.key.unwrap_or_default(), false, REG_NOTIFY_CHANGE_LAST_SET, Some(self.handle), true).is_ok()
+            }
+        }
+    }
+}
+impl Drop for Source {
+    fn drop(&mut self) {
+        unsafe {
+            if self.dir {
+                let _ = FindCloseChangeNotification(self.handle);
+            } else {
+                if let Some(k) = self.key {
+                    let _ = RegCloseKey(k);
+                }
+                let _ = CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static DESKTOP_POST: RefCell<Option<Post<()>>> = const { RefCell::new(None) };
+}
+
+/// Reports whenever the desktop picture may have changed. Windows 11's Settings app does not broadcast
+/// `WM_SETTINGCHANGE` for a wallpaper, and switching virtual desktops swaps a per-desktop picture without one; so this
+/// listens to the settings that name it, the themes folder Windows writes the rendered copy into, and the shell's own
+/// virtual desktop switch event. Nothing runs while none of them changes.
+pub fn watch(post: Post<()>) {
+    let notify = post.clone();
+    crate::util::thread("wallpaper-watch", move || unsafe {
+        let mut sources = vec![];
+        for path in [r"Control Panel\Desktop", r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", r"Software\Microsoft\Windows\DWM"] {
+            sources.extend(Source::key(path));
+        }
+        if let Some(a) = std::env::var_os("APPDATA") {
+            let themes = std::path::Path::new(&a).join(r"Microsoft\Windows\Themes");
+            if themes.is_dir() {
+                sources.extend(Source::dir(&themes));
+            }
+        }
+        while !sources.is_empty() {
+            let handles: Vec<HANDLE> = sources.iter().map(|s| s.handle).collect();
+            let r = WaitForMultipleObjects(&handles, false, INFINITE);
+            if r == WAIT_FAILED {
+                break;
+            }
+            let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+            if i >= sources.len() {
+                break;
+            }
+            if !sources[i].arm() {
+                sources.swap_remove(i);
+            }
+            notify(());
+        }
+    });
+
+    crate::util::thread("desktop-watch", move || unsafe {
+        DESKTOP_POST.set(Some(post));
+        unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+            if ev == EVENT_SYSTEM_DESKTOPSWITCH {
+                DESKTOP_POST.with_borrow(|p| {
+                    if let Some(p) = p {
+                        p(())
+                    }
+                });
+            }
+        }
+        let hook = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let _ = DispatchMessageW(&m);
+        }
+        let _ = UnhookWinEvent(hook);
+    });
 }

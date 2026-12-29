@@ -1,32 +1,93 @@
 //! New versions: what GitHub says about the newest one, and what is remembered from one run to the next.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::fmt;
 
-/// Where releases come from. This fork publishes its own; the upstream project is `IcekingJason/smooth`.
-pub const REPO: &str = "IcekingJason/smooth";
+/// Where releases come from. Velour publishes its own; the upstream project is `fursonek/smooth`.
+pub const REPO: &str = "IcekingJason/Velour";
 /// The file of a release that is the program.
-const FILE: &str = "smooth.exe";
+const FILE: &str = "velour.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u32, pub u32, pub u32);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    /// Identifiers after the hyphen of a pre-release (`alpha.1`), empty for a final release.
+    pub pre: Vec<String>,
+}
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    pub const fn new(major: u32, minor: u32, patch: u32) -> Version {
+        Version { major, minor, patch, pre: Vec::new() }
+    }
+    /// `0.2.0`, also with a `v` in front, and an optional pre-release suffix such as `-alpha.1`.
     pub fn parse(s: &str) -> Option<Version> {
-        let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
-        let v = Version(n.next()??, n.next()??, n.next()??);
-        n.next().is_none().then_some(v)
+        let s = s.trim().trim_start_matches(['v', 'V']);
+        let (core, pre) = match s.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (s, None),
+        };
+        let mut n = core.split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
+        let (major, minor, patch) = (n.next()??, n.next()??, n.next()??);
+        if n.next().is_some() {
+            return None;
+        }
+        let pre = match pre {
+            None => Vec::new(),
+            Some(p) => {
+                let ids: Vec<&str> = p.split('.').collect();
+                if ids.iter().any(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+                    return None;
+                }
+                ids.into_iter().map(str::to_string).collect()
+            }
+        };
+        Some(Version { major, minor, patch, pre })
     }
     /// The one that is running.
     pub fn own() -> Version {
         Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
     }
 }
+impl Ord for Version {
+    fn cmp(&self, o: &Self) -> Ordering {
+        (self.major, self.minor, self.patch).cmp(&(o.major, o.minor, o.patch)).then_with(|| match (self.pre.is_empty(), o.pre.is_empty()) {
+            (true, true) => Ordering::Equal,
+            // A final release comes after its pre-releases.
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => {
+                for (a, b) in self.pre.iter().zip(&o.pre) {
+                    let ord = match (a.parse::<u64>().ok(), b.parse::<u64>().ok()) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => a.cmp(b),
+                    };
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                self.pre.len().cmp(&o.pre.len())
+            }
+        })
+    }
+}
+impl PartialOrd for Version {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if !self.pre.is_empty() {
+            write!(f, "-{}", self.pre.join("."))?;
+        }
+        Ok(())
     }
 }
 
@@ -155,12 +216,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/IcekingJason/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/IcekingJason/Velour/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
-                "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/IcekingJason/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/IcekingJason/smooth/releases/download/v0.3.0/smooth.exe",
+                "name": "velour.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "url": "https://api.github.com/repos/IcekingJason/Velour/releases/assets/1",
+                "browser_download_url": "https://github.com/IcekingJason/Velour/releases/download/v0.3.0/velour.exe",
             }],
         });
         change(&mut v);
@@ -170,9 +231,16 @@ mod tests {
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
-        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10)));
+        assert_eq!(v("v0.2.10"), Some(Version::new(0, 2, 10)));
         assert!(v("0.2.10") > v("0.2.9") && v("1.0.0") > v("0.99.99"));
-        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
+        // Pre-releases sort between the release before them and their final release.
+        let a = v("0.6.1-alpha.1").unwrap();
+        assert_eq!(a.pre, ["alpha", "1"]);
+        assert_eq!(a.to_string(), "0.6.1-alpha.1");
+        assert!(a > v("0.6.0").unwrap() && a < v("0.6.1").unwrap());
+        assert!(v("0.6.1-alpha.2").unwrap() > a && v("0.6.1-beta").unwrap() > v("0.6.1-alpha.9").unwrap());
+        assert!(v("0.6.1-rc.1").unwrap() > v("0.6.1-beta.2").unwrap() && v("0.6.1").unwrap() > v("0.6.1-rc.1").unwrap());
+        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-", "0.3.0-alpha..1", "0.3.0-alpha_x", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
@@ -180,7 +248,7 @@ mod tests {
     #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
-        assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
+        assert_eq!((r.version, r.size), (Version::new(0, 3, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
@@ -188,30 +256,30 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = "velour-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/IcekingJason/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/IcekingJason/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/IcekingJason/Velour-shell/releases/download/v0.3.0/velour.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/IcekingJason/Velour/releases/download/v0.3.0/velour.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
     fn told_once() {
         let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+        assert!(m.tell(Version::new(0, 3, 0)) && !m.tell(Version::new(0, 3, 0)) && !m.tell(Version::new(0, 2, 9)) && m.tell(Version::new(0, 3, 1)));
     }
     #[test]
     fn after_an_update() {
         let mut m = Memory::default();
         // The very first start is no update.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
-        assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
-        assert_eq!(m.begin(Version(0, 3, 0)), None);
+        assert_eq!(m.begin(Version::new(0, 2, 0)), None);
+        assert_eq!(m.begin(Version::new(0, 3, 0)), Some(News::Updated));
+        assert_eq!(m.begin(Version::new(0, 3, 0)), None);
         // Back to an old one by hand.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version::new(0, 2, 0)), None);
         m.failed = "0.3.1".into();
-        assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version::new(0, 2, 0)), Some(News::Failed("0.3.1".into())));
+        assert_eq!(m.begin(Version::new(0, 2, 0)), None);
     }
 }

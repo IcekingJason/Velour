@@ -53,6 +53,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
+    y += NAV_GAP + NAV_H;
     (W, ctx.fit(y, 24.0))
 }
 
@@ -60,14 +61,17 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
+    let nav = a.cut_bottom(NAV_H);
+    a.cut_bottom(NAV_GAP);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
-        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
-        ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
+        let tone = super::search::tint_color(&c, Tint::Cool);
+        ui.p.fill(b, 15.0, super::search::soft(&c, tone, 0.18));
+        ui.p.icon(g::DOWNLOAD, b, 14.0, tone);
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
     }
@@ -91,15 +95,15 @@ pub fn draw(ui: &mut Ui) {
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
-                let (name, n) = match t {
-                    Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
-                    Tab::Notes => (tr("Notifications"), st.unread()),
+                let (icon, count, name, tint) = match t {
+                    Tab::Stash => (TabIcon::Art(Art::Clipboard), 0, "Stash", Tint::Pink),
+                    Tab::Todo => (TabIcon::Art(Art::Todo), st.todos.iter().filter(|t| !t.done).count() as u32, "To do", Tint::Mint),
+                    Tab::Notes => (TabIcon::Art(Art::Bell), st.unread() as u32, "Notifications", Tint::Violet),
                 };
-                (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
+                IconTab { icon, count, on: t == on, act: Act::Tab(t), label: tr(name).into(), tint }
             })
             .collect();
-        ui.segments(a.cut_top(36.0), &items);
+        ui.icon_tabs(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
@@ -127,6 +131,7 @@ pub fn draw(ui: &mut Ui) {
     if h.calendar {
         calendar(ui, a);
     }
+    ui.nav_tabs(nav, &What::Home);
 }
 
 fn player_target(st: &State, source: &str) -> Option<Act> {
@@ -224,6 +229,20 @@ pub(super) fn transport_keys(
     }
 }
 
+fn tone_button(ui: &mut Ui, r: Rect, glyph: char, label: &str, tint: Tint, act: Act) {
+    let c = ui.c;
+    let tone = super::search::tint_color(&c, tint);
+    let ink = smooth_core::color::ink_on(tone);
+    let q = (r.h / 2.0).min(14.0);
+    ui.p.fill(r, q, tone);
+    let w = ui.p.measure(label, 13.0, 600) + 22.0;
+    let mut row = r.center(w.min(r.w - 12.0), r.h);
+    ui.p.icon(glyph, row.cut_left(16.0), 14.0, ink);
+    row.cut_left(6.0);
+    ui.text(label, row, 13.0, 600, ink);
+    ui.spot(r, label, q, act);
+}
+
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
@@ -231,19 +250,22 @@ fn timer(ui: &mut Ui, r: Rect) {
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
+        let tone = super::search::tint_color(&c, if t.focus { Tint::Mint } else { Tint::Lime });
+        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, tone, c.track);
         a.cut_left(10.0);
         ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
         ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        let label = if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") };
+        ui.text(label, a, 12.5, 400, if t.focus { tone } else { c.dim });
         return;
     }
     let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
+    let label = format!("{} {m}", tr("Focus"));
+    tone_button(ui, focus, g::FOCUS, &label, Tint::Mint, Act::Focus);
     a.cut_right(8.0);
     for n in [15, 5] {
         ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
@@ -299,7 +321,7 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
                 if i.pinned {
-                    ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
+                    ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, super::search::tint_color(&c, Tint::Pink));
                 }
                 ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
@@ -323,8 +345,9 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(8.0);
                 let b = r.cut_left(20.0).center(18.0, 18.0);
                 if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
+                    let tone = super::search::tint_color(&c, Tint::Mint);
+                    ui.p.fill(b, 6.0, tone);
+                    ui.p.icon(g::CHECK, b, 11.0, smooth_core::color::ink_on(tone));
                 } else {
                     ui.p.stroke(b, 6.0, 1.6, c.faint);
                 }
@@ -350,6 +373,12 @@ pub fn body(ui: &mut Ui) {
             ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
+}
+
+/// The colour of the `i`-th calendar event, cycling through the six Monet families.
+fn event_color(c: &smooth_core::color::Palette, i: usize) -> smooth_core::color::Color {
+    let tints = [Tint::Warm, Tint::Lime, Tint::Mint, Tint::Cool, Tint::Violet, Tint::Pink];
+    super::search::tint_color(c, tints[i % tints.len()])
 }
 
 fn calendar(ui: &mut Ui, mut a: Rect) {
@@ -395,7 +424,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
             for k in 0..st.agenda(d).len().min(3) {
                 let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { event_color(&c, k) });
             }
             ui.spot(q, &st.date_pattern(d).unwrap_or_else(|| long_date(d)), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
@@ -410,7 +439,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
-        ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
+        ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { event_color(&c, i) });
         r.cut_left(18.0);
         let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);

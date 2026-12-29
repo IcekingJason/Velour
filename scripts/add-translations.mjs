@@ -114,7 +114,7 @@ const NEW_TEXTS = [
   { en: 'Type a sum: 2+2*3, sqrt(16)', zhCn: '输入算式：2+2*3、sqrt(16)', zhTw: '輸入算式：2+2*3、sqrt(16)' },
   { en: 'Music, timer, calendar', zhCn: '音乐、计时器、日历', zhTw: '音樂、計時器、日曆' },
   { en: 'Start a focus session', zhCn: '开始一次专注', zhTw: '開始一次專注' },
-  { en: "Smooth's settings", zhCn: 'Smooth 的设置', zhTw: 'Smooth 的設定' },
+  { en: "Velour's settings", zhCn: 'Velour 的设置', zhTw: 'Velour 的設定' },
   // Pluggable file indexers (Windows, Everything, Arke) and web engines of the user's own.
   { en: 'Find files with', zhCn: '文件搜索方式', zhTw: '檔案搜尋方式' },
   {
@@ -232,6 +232,43 @@ const NEW_TEXTS = [
   { en: 'No colour profiles', zhCn: '没有颜色配置文件', zhTw: '沒有色彩設定檔' },
   { en: "HDR is on: choosing sets this display's HDR profile", zhCn: 'HDR 已开启：选择将设置此显示器的 HDR 配置文件', zhTw: 'HDR 已開啟：選擇將設定此顯示器的 HDR 設定檔' },
   { en: "HDR is off: choosing sets this display's SDR profile", zhCn: 'HDR 已关闭：选择将设置此显示器的 SDR 配置文件', zhTw: 'HDR 已關閉：選擇將設定此顯示器的 SDR 設定檔' },
+  // Start: letter quick navigation, filled folder cards and background device rings.
+  { en: 'Other scripts', zhCn: '其他文字', zhTw: '其他文字' },
+  // Search history and multiple custom engines.
+  { en: 'Search history', zhCn: '搜索历史', zhTw: '搜尋記錄' },
+  {
+    en: 'Keeps the last 50 searches and shows the latest six',
+    zhCn: '保留最近 50 条搜索，并在搜索页显示最近 6 条',
+    zhTw: '保留最近 50 筆搜尋，並在搜尋頁顯示最近 6 筆',
+  },
+  { en: 'Recent searches', zhCn: '最近搜索', zhTw: '最近搜尋' },
+  { en: 'Clear history', zhCn: '清除搜索历史', zhTw: '清除搜尋記錄' },
+  { en: 'Add search engine', zhCn: '添加搜索引擎', zhTw: '新增搜尋引擎' },
+  { en: 'Add', zhCn: '添加', zhTw: '新增' },
+  {
+    en: 'You can add more than one; each uses its own keyword',
+    zhCn: '可以添加多个，每个使用自己的关键词',
+    zhTw: '可以新增多個，每個使用自己的關鍵詞',
+  },
+  // Wallpaper Monet tint and component shadow settings, applied result history wording, stale limits refresh.
+  { en: 'Wallpaper tint', zhCn: '壁纸色调', zhTw: '桌面色調' },
+  {
+    en: 'How much wallpaper Monet colour tints the glass',
+    zhCn: '壁纸莫奈色对玻璃着色的影响程度',
+    zhTw: '桌布莫內色對玻璃著色的影響程度',
+  },
+  { en: 'Shadow', zhCn: '阴影', zhTw: '陰影' },
+  {
+    en: 'How strong the shadow under the bar and panels is',
+    zhCn: '任务栏和面板下方阴影的强弱',
+    zhTw: '工作列和面板下方陰影的強弱',
+  },
+  { en: 'Updated {}', zhCn: '更新于 {}', zhTw: '更新於 {}' },
+  {
+    en: 'Keeps the last 50 applied results and shows the latest six',
+    zhCn: '保留最近 50 条应用过的结果，并在搜索页显示最近 6 条',
+    zhTw: '保留最近 50 筆套用過的結果，並在搜尋頁顯示最近 6 筆',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

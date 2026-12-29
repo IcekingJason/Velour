@@ -1,4 +1,4 @@
-﻿//! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
+//! Print what the modules see. `cargo run -p smooth-platform --example probe -- wins apps`
 use smooth_platform::*;
 use std::time::Instant;
 fn show<T: std::fmt::Debug>(what: &'static str) -> Post<T> {
@@ -73,9 +73,7 @@ fn main() {
                 }
             }
             "colors" => {
-                let esc = |s: &str| -> String {
-                    s.chars().map(|x| if x.is_ascii() { x.to_string() } else { format!("\\u{{{:X}}}", x as u32) }).collect()
-                };
+                let esc = |s: &str| -> String { s.chars().map(|x| if x.is_ascii() { x.to_string() } else { format!("\\u{{{:X}}}", x as u32) }).collect() };
                 let snap = profile::snapshot(0);
                 println!("profiles: display={} advanced={} current={} other={}", esc(&snap.display), snap.advanced, esc(&snap.current), esc(&snap.other));
                 for p in &snap.profiles {

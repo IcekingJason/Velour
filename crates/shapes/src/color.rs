@@ -306,6 +306,28 @@ impl Palette {
         self.families = std::array::from_fn(|i| self.readable_on(families[i]));
         self
     }
+
+    /// Mixes the glass tint towards a colour taken from the wallpaper (Monet), `amount` from 0 to 1. The glass keeps
+    /// its opacity; higher amounts let the wallpaper colour intervene more strongly in the bar and panels.
+    pub fn with_wall_tint(mut self, wall: Color, amount: f32) -> Self {
+        let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
+        if amount <= 0.0 {
+            return self;
+        }
+        let (h, _, _) = wall.hsl();
+        if self.dark {
+            let top = Color::from_hsl(h, 0.55, 0.16).alpha(self.tint.0.a);
+            let deep = Color::from_hsl(h, 0.62, 0.09).alpha(self.tint.1.a);
+            self.tint = (self.tint.0.mix(top, amount), self.tint.1.mix(deep, amount));
+            self.solid = self.solid.mix(Color::from_hsl(h, 0.32, 0.10), amount);
+        } else {
+            let top = Color::from_hsl(h, 0.50, 0.91).alpha(self.tint.0.a);
+            let bottom = Color::from_hsl(h, 0.44, 0.85).alpha(self.tint.1.a);
+            self.tint = (self.tint.0.mix(top, amount), self.tint.1.mix(bottom, amount));
+            self.solid = self.solid.mix(Color::from_hsl(h, 0.34, 0.93), amount);
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -360,6 +382,17 @@ mod tests {
         let mut p = Palette::new(false, both.accent, 0.7);
         assert!(p.accent.contrast(Color::WHITE) >= 4.5);
         p = Palette::new(true, both.accent, 0.7);
+        assert!(p.accent.contrast(rgb(0x131318)) >= 5.0);
+        // The wallpaper tint moves the glass towards that colour and keeps its opacity; 0 changes nothing.
+        let plain = Palette::new(true, rgb(0x7aa2f7), 0.62);
+        assert_eq!(plain.with_wall_tint(rgb(0xff5500), 0.0), plain);
+        let mut tinted = plain.with_wall_tint(rgb(0xff5500), 1.0);
+        assert!((tinted.tint.0.hsl().0 - rgb(0xff5500).hsl().0).abs() < 1.0);
+        assert_eq!((tinted.tint.0.a, tinted.tint.1.a), (plain.tint.0.a, plain.tint.1.a));
+        let light = Palette::new(false, rgb(0x7aa2f7), 0.62);
+        tinted = light.with_wall_tint(rgb(0x2266dd), 1.0);
+        assert!((tinted.tint.0.hsl().0 - rgb(0x2266dd).hsl().0).abs() < 1.0);
+        assert_eq!((tinted.tint.0.a, tinted.tint.1.a), (light.tint.0.a, light.tint.1.a));
         assert!(p.on_accent.contrast(p.accent) > 3.0);
     }
     #[test]

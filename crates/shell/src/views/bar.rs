@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Phase, Source};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Number};
+use smooth_core::config::{Ai, ControlCenterStyle, Count, Detail, DiskShows, Island, Number};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -17,12 +17,18 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+/// The sprite of the two-tone Apps sign shown when the apps island has no icons.
+const APPS_SIGN: &str = "apps-sign:";
 /// The sprite of the magnifier on the Search button.
 const FIND: &str = "search:";
 /// The sprite of the monitor on the Show desktop button.
 const DESK: &str = "show-desktop:";
 /// The sprite of the list on the background apps (tray) button.
 const TRAY_BUTTON: &str = "background:";
+/// The sprite of the keyboard on the optional touch keyboard button.
+const KEYS: &str = "touch-keyboard:";
+/// The sprite of the input method mark on the optional input button.
+const INPUT: &str = "input:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -80,20 +86,26 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
+        if i == Island::Input {
+            s.alt = Act::Open(What::Menu(Menu::Input));
+        }
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings && st.cfg.ai.number != Number::Trio => Some(s.detail.clone()),
-            Island::ShowDesktop | Island::Search | Island::Background => Some(s.label.clone()),
+            Island::Input => Some(if s.detail.is_empty() { s.label.clone() } else { s.detail.clone() }),
+            Island::ShowDesktop | Island::Search | Island::Background | Island::TouchKeyboard => Some(s.label.clone()),
             _ => None,
         };
-        // The Search, Show desktop and background apps buttons are pure icons now, with the sprite giving way when
-        // each is pressed.
+        // The Search, Show desktop, background apps, touch keyboard and input buttons are pure icons now, with the
+        // sprite giving way when each is pressed.
         s.pic = match i {
             Island::Search => Some(FIND.into()),
             Island::ShowDesktop => Some(DESK.into()),
             Island::Background => Some(TRAY_BUTTON.into()),
+            Island::TouchKeyboard => Some(KEYS.into()),
+            Island::Input => Some(INPUT.into()),
             _ => None,
         };
     }
@@ -131,7 +143,22 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Weather => st.weather.as_ref().map(|w| degrees(st, w.temp)).unwrap_or_default(),
         Island::Search => tr("Search apps, files and the web").into(),
+        Island::Input => {
+            let layout = st.input.layouts.iter().find(|l| l.hkl == st.input.active).map(|l| l.name.clone()).unwrap_or_default();
+            let mode = if st.input.has_ime {
+                if st.input.native {
+                    Some(tr("Native input"))
+                } else {
+                    Some(tr("Direct input"))
+                }
+            } else {
+                None
+            };
+            let extra = [(st.input.has_ime && st.input.full_shape).then_some(tr("Full width")), (st.input.has_ime && st.input.symbol).then_some(tr("Chinese punctuation"))];
+            [Some(layout), mode.map(str::to_string), extra[0].map(str::to_string), extra[1].map(str::to_string)].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+        }
         _ => String::new(),
     }
 }
@@ -180,29 +207,46 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Weather => Some((tr("Weather").into(), Act::Toggle(What::Weather))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         // The search box on the bar: a click grows the Search panel out of it (or opens it above, when panels float).
         Island::Search => Some((tr("Search").into(), Act::Toggle(What::Search))),
         Island::Status | Island::Start | Island::Apps | Island::Tray => None,
         // The background apps panel is its own small anchored panel, outside quick settings.
         Island::Background => Some((tr("Apps in the background").into(), Act::Toggle(What::Background))),
+        // Optional buttons: the touch keyboard, and the input method that toggles the IME mode, or switches to the
+        // next layout when there is no IME. Right click lists every layout and the IME mode and sub-modes.
+        Island::TouchKeyboard => Some((tr("Touch keyboard").into(), Act::TouchKeyboard)),
+        Island::Input => Some((tr("Input method").into(), Act::InputToggle)),
     }
+}
+
+/// The colour of a limit's arc and its track on the bar. Past the guide of an even pace until the reset, the arc
+/// leans towards amber just as the bars in the AI limits panel do.
+fn ring_colors(c: &Palette, w: &Window, now: i64, base: Color) -> (Color, Color) {
+    let v = (w.used / 100.0).clamp(0.0, 1.0);
+    let ahead = w.gone(now).is_some_and(|g| v > g + 1e-4);
+    let col = if ahead && v <= 0.8 { base.mix(c.warn, 0.45) } else { base };
+    let track = if ahead || v > 0.8 { col.alpha(0.3) } else { c.track };
+    (col, track)
 }
 
 /// One ring of an account in `Number::Trio`: the arc shows what the setting asks for (what is left or what is
 /// used), while the colour still follows how much has been used so a nearly spent limit stays amber or red.
-fn trio_ring(ai: &Ai, c: &Palette, w: &Window) -> (f32, Color, Color) {
+fn trio_ring(ai: &Ai, c: &Palette, w: &Window, now: i64) -> (f32, Color, Color) {
     let v = (w.used / 100.0).clamp(0.0, 1.0);
-    (ai.shown(v), load_color(c, v), load_track(c, v))
+    let (col, track) = ring_colors(c, w, now, load_color(c, v));
+    (ai.shown(v), col, track)
 }
 
 /// One account's three concentric rings for `Number::Trio`: rolling outside, week in the middle, month inside. A slot
 /// the account has no window for leaves its ring out.
 fn trio_glyph(ui: &Ui, r: Rect, trio: &[Option<Window>; 3], ai: &Ai) {
     let c = ui.c;
+    let now = utc(ui.st);
     for (i, (radius, width)) in [(10.4, 2.2), (7.0, 2.2), (3.7, 2.2)].into_iter().enumerate() {
         let Some(w) = &trio[i] else { continue };
-        let (shown, col, track) = trio_ring(ai, &c, w);
+        let (shown, col, track) = trio_ring(ai, &c, w, now);
         ui.p.ring(r.cx(), r.cy(), radius, width, shown, col, track);
     }
 }
@@ -318,6 +362,64 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+/// The circular three-in-one status control: one round button holding a single smart glyph, wrapped in an open ring.
+/// Its upper arc fills with the actual volume level and the arc in its bottom gap fills with the battery level.
+/// Hovering shows all three readings in its tooltip; clicking opens Quick settings.
+fn status_dial(ui: &mut Ui, st: &State, r: Rect) {
+    let c = ui.c;
+    let (cx, cy) = (r.cx(), r.cy());
+    let level = st.battery.as_ref().map_or(0.0, |b| (b.percent as f32 / 100.0).clamp(0.0, 1.0));
+    let volume = if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) };
+    // No outer disc or border: the arcs and the single glyph float directly on the island glass.
+    // Upper arc: a faint track with the real volume level drawn on it. The bottom gap stays clear for the battery.
+    let ring = 12.6;
+    let (top_from, top_span) = (0.65, 0.70);
+    ui.p.arc(cx, cy, ring, 2.0, top_from, top_from + top_span, c.track);
+    if volume > 0.002 {
+        ui.p.arc(cx, cy, ring, 2.0, top_from, top_from + top_span * volume, c.text.alpha(0.82));
+    }
+    // Bottom arc: separated from the upper arc on both sides, filled from left to right with the battery level.
+    let (from, span) = (0.42, 0.16);
+    ui.p.arc(cx, cy, ring, 2.6, from, from + span, c.track);
+    if level > 0.0 {
+        let col = match st.battery.as_ref() {
+            Some(b) if b.percent <= 10 && !b.plugged => c.bad,
+            Some(b) if b.percent <= 20 && !b.plugged => c.warn,
+            _ => c.good,
+        };
+        ui.p.arc(cx, cy, ring, 2.6, from + span * (1.0 - level), from + span, col);
+    }
+    // One glyph in the middle, chosen by what is happening: the speaker while muted or while the volume is being
+    // changed, the network otherwise. The tooltip still gives all three readings.
+    let show_volume = st.sound.muted || st.volume_until.is_some_and(|t| t > std::time::Instant::now());
+    let glyph = if show_volume { volume_glyph(st) } else { net_glyph(st) };
+    let col = if show_volume {
+        if st.sound.muted {
+            c.dim
+        } else {
+            c.text
+        }
+    } else if st.net.online {
+        c.text
+    } else {
+        c.dim
+    };
+    ui.p.icon(glyph, rect(cx - 8.5, cy - 9.0, 17.0, 17.0), 14.5, col);
+    // Hover tells the readings that the default style spells out.
+    let net = if st.net.name.is_empty() { tr("Not connected").to_string() } else { st.net.name.clone() };
+    let sound = if st.sound.muted { tr("Muted").to_string() } else { percent(st.sound.volume) };
+    let mut parts = vec![format!("{}: {net}", tr("Network")), format!("{}: {sound}", tr("Sound"))];
+    if let Some(b) = &st.battery {
+        let p = smooth_core::i18n::percent(b.percent);
+        parts.push(if b.charging { format!("{}: {p}, {}", tr("Battery"), tr("Charging")) } else { format!("{}: {p}", tr("Battery")) });
+    }
+    let detail = parts.join(" · ");
+    let s = ui.spot(rect(cx - 16.0, cy - 16.0, 32.0, 32.0), tr("Quick settings"), 16.0, Act::Toggle(What::Quick(Quick::Main)));
+    s.alt = Act::Open(What::Menu(Menu::Bar));
+    s.detail = detail.clone();
+    s.tip = Some(detail);
+}
+
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
@@ -351,7 +453,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Start => return start_button(f, st),
         Island::Search => return search_button(f, st),
         Island::Background => return background_button(f, st),
+        Island::TouchKeyboard => return keyboard_button(f, st),
+        Island::Input => return input_button(f, st),
         Island::Apps => return apps(f, st, ctx),
+        Island::Weather => return weather_island(f, st),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return desk_button(f, st),
         Island::Status => {
@@ -369,39 +474,48 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
-            }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
-            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+            if st.cfg.look.control_center == ControlCenterStyle::Circular {
+                // The network, sound and battery icons are one round control: network and sound glyphs inside an
+                // open ring, and a contrasting arc along its bottom gap for the battery level.
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
+                    f.gap(4.0);
                 }
                 if !st.in_use.camera.is_empty() {
                     f.icon(g::CAMERA, 13.0, c.good);
-                    f.gap(7.0);
+                    f.gap(4.0);
                 }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
-                if let Some(b) = &st.battery {
+                f.gap(3.0);
+                f.add(32.0, |ui, slot| status_dial(ui, st, slot.center(32.0, 32.0)));
+                f.gap(3.0);
+            } else {
+                let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+                chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    if !st.in_use.microphone.is_empty() {
+                        f.icon(g::MIC, 13.0, c.warn);
+                        f.gap(7.0);
+                    }
+                    if !st.in_use.camera.is_empty() {
+                        f.icon(g::CAMERA, 13.0, c.good);
+                        f.gap(7.0);
+                    }
+                    f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
-                }
-            });
+                    f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                    if let Some(b) = &st.battery {
+                        f.gap(8.0);
+                        f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                        f.gap(3.0);
+                        f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    }
+                });
+            }
             // The date follows the pattern chosen under Appearance, or the language when none is set.
             let written = st.date_pattern(day);
             let full = written.clone().unwrap_or_else(|| smooth_core::i18n::long_date(day));
             let short = written.unwrap_or_else(|| format!("{} {}", weekday_short(day.weekday()), day.d));
             let now = full + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Date and time"), now, Act::Toggle(What::Calendar), &mut |f| {
                 f.text(&short, 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -505,21 +619,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
+                let now = utc(st);
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        let v = (w.used / 100.0).clamp(0.0, 1.0);
+                        let base = if v > 0.8 { load_color(&c, v) } else { c.dim };
+                        let (col, track) = ring_colors(&c, &w, now, base);
+                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), col, track);
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
+            let now = utc(st);
             for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
+                let v = (w.used / 100.0).clamp(0.0, 1.0);
                 let shown = cfg.shown(v);
+                let (col, track) = ring_colors(&c, &w, now, load_color(&c, v));
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, col, track));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
@@ -624,11 +743,57 @@ fn desk_button(f: &mut Flow, st: &State) {
     });
 }
 
+/// The optional touch keyboard button: a Fluent keyboard in the same two tones and 40 px circle as the other buttons.
+fn keyboard_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: KEYS.into(), r: r.center(icon, icon), draw: Drawn::Art(Art::Keyboard), magnify: true });
+    });
+}
+
+/// The optional input method button: a Fluent keyboard in the same two tones and 40 px circle as the other buttons,
+/// showing `中` while the IME is in its native mode and `A` for plain letters.
+fn input_button(f: &mut Flow, st: &State) {
+    let icon = st.cfg.bar.icon_size;
+    let native = st.input.has_ime && st.input.native;
+    f.add(H, |ui, r| {
+        ui.out.sprites.push(Sprite { key: INPUT.into(), r: r.center(icon, icon), draw: Drawn::Input(native), magnify: true });
+    });
+}
+
+/// The weather island, a component of its own beside the status island: the sky or moon and the temperature, or a
+/// quiet placeholder until a town is chosen.
+fn weather_island(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(12.0);
+    if let Some(w) = &st.weather {
+        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+        f.gap(6.0);
+        f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+    } else {
+        f.icon(g::SUN, 14.0, c.dim);
+        f.gap(7.0);
+        f.text(tr("Weather"), 12.5, 400, c.dim);
+    }
+    f.gap(12.0);
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
-    f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
+    if tasks.is_empty() {
+        // No apps yet: keep the island useful as a round two-tone All apps sign that opens Start.
+        f.add(H, |ui, r| {
+            ui.out.sprites.push(Sprite { key: APPS_SIGN.into(), r: r.center(icon, icon), draw: Drawn::Art(Art::Apps), magnify: true });
+            let s = ui.spot(r, tr("Start"), r.h / 2.0, Act::Toggle(What::Start));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.pic = Some(APPS_SIGN.into());
+            s.tip = Some(tr("Start").into());
+        });
+        return;
+    }
+    f.gap(5.0);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
         f.add(SLOT, |ui, r| {
@@ -645,7 +810,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+                // No icon yet (or none at all, on any monitor): the same two-tone All apps sign Start uses.
+                None => Drawn::Art(Art::Apps),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
@@ -701,9 +867,9 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
-/// The colour of the album cover, if that is wanted and there is one.
+/// The colour of the album cover, if that is wanted and there is one; otherwise the pink family tone.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or_else(|| super::search::tint_color(&st.pal, Tint::Pink))
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -992,12 +1158,52 @@ mod tests {
         assert!(detail(&st, Island::Ai).contains("Rolling 90%") && detail(&st, Island::Ai).contains("Month 20%"));
         // The rings follow the same choice as the numbers: what is left by default, what is used when asked.
         let w = smooth_core::usage::Window { label: String::new(), used: 90.0, resets_at: 0, length: 5 * 3600 };
-        let (left, col_left, track_left) = trio_ring(&st.cfg.ai, &st.pal, &w);
+        let (left, col_left, track_left) = trio_ring(&st.cfg.ai, &st.pal, &w, 0);
         assert!((left - 0.1).abs() < 1e-6, "90% used leaves 10% in the arc");
         st.cfg.ai.count = smooth_core::config::Count::Used;
-        let (used, col_used, track_used) = trio_ring(&st.cfg.ai, &st.pal, &w);
+        let (used, col_used, track_used) = trio_ring(&st.cfg.ai, &st.pal, &w, 0);
         assert!((used - 0.9).abs() < 1e-6, "what is used fills 90% of the arc");
         assert_eq!((col_left, track_left), (col_used, track_used), "the warning colours still follow how much is used");
+        // Past the even pace of a window, the ring leans towards amber like the bars in the panel.
+        let now = 5 * 3600;
+        let ahead = smooth_core::usage::Window { label: String::new(), used: 40.0, resets_at: now + 3600, length: 5 * 3600 };
+        let (_, calm, _) = trio_ring(&st.cfg.ai, &st.pal, &ahead, now);
+        let (_, shifted, track_shifted) = trio_ring(&st.cfg.ai, &st.pal, &ahead, now - 3 * 3600);
+        assert_eq!(calm, st.pal.accent);
+        assert_ne!(shifted, calm, "ahead of pace shifts the ring colour");
+        assert_eq!(track_shifted, shifted.alpha(0.3));
+    }
+
+    #[test]
+    fn the_input_button_shows_and_toggles_the_input_method() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.input = smooth_platform::ime::Input {
+            layouts: vec![smooth_platform::ime::Layout { hkl: 1, name: "English".into() }, smooth_platform::ime::Layout { hkl: 2, name: "Chinese".into() }],
+            active: 2,
+            has_ime: true,
+            native: true,
+            full_shape: false,
+            symbol: true,
+        };
+        assert!(matches!(whole(&st, Island::Input), Some((ref l, Act::InputToggle)) if l == "Input method"));
+        assert!(matches!(whole(&st, Island::TouchKeyboard), Some((ref l, Act::TouchKeyboard)) if l == "Touch keyboard"), "the touch keyboard button stays on the bar");
+        assert_eq!(detail(&st, Island::Input), "Chinese · Native input · Chinese punctuation");
+        st.input.native = false;
+        st.input.full_shape = true;
+        assert_eq!(detail(&st, Island::Input), "Chinese · Direct input · Full width · Chinese punctuation");
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
+        for i in [Island::Input, Island::ShowDesktop] {
+            assert_eq!(size(&st, &sh, ctx, i), (H, H));
+        }
+        // Old configs that named the touch keyboard button keep it; the input button is a separate optional island.
+        let old = smooth_core::config::Config::parse("[bar]\norder = [\"pill\", \"touch-keyboard\"]\n");
+        assert_eq!(old.bar.order, [Island::Weather, Island::Status, Island::Background, Island::Pill, Island::Search, Island::TouchKeyboard, Island::Start, Island::Apps]);
+        assert!(!old.bar.order.contains(&Island::Input));
+        let with_input = smooth_core::config::Config::parse("[bar]\norder = [\"pill\", \"touch-keyboard\", \"input\"]\n");
+        assert!(with_input.bar.order.contains(&Island::TouchKeyboard) && with_input.bar.order.contains(&Island::Input));
     }
 
     #[test]

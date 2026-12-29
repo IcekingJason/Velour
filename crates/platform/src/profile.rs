@@ -5,7 +5,7 @@
 use std::mem::size_of;
 use windows::core::PCWSTR;
 use windows::Win32::Devices::Display::*;
-use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree, LUID};
+use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL, LUID};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFOEXW};
 use windows::Win32::UI::ColorSystem::*;
 
@@ -62,14 +62,7 @@ fn active_screens() -> Vec<Screen> {
             source.header.adapterId = path.sourceInfo.adapterId;
             source.header.id = path.sourceInfo.id;
             let gdi = if DisplayConfigGetDeviceInfo(&mut source.header) == 0 { text(&source.viewGdiDeviceName) } else { String::new() };
-            out.push(Screen {
-                adapter: target.adapterId,
-                source: path.sourceInfo.id,
-                target_adapter: target.adapterId,
-                target_id: target.id,
-                name: friendly,
-                gdi,
-            });
+            out.push(Screen { adapter: target.adapterId, source: path.sourceInfo.id, target_adapter: target.adapterId, target_id: target.id, name: friendly, gdi });
         }
         out
     }
@@ -116,8 +109,7 @@ fn read_in(scope: WCS_PROFILE_MANAGEMENT_SCOPE, screen: &Screen, subtype: COLORP
 }
 
 fn read_default(screen: &Screen, subtype: COLORPROFILESUBTYPE) -> Option<String> {
-    read_in(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, screen, subtype)
-        .or_else(|| read_in(WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE, screen, subtype))
+    read_in(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, screen, subtype).or_else(|| read_in(WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE, screen, subtype))
 }
 
 /// Which profile subtype applies now: advanced colour (`CPST_EXTENDED_DISPLAY_COLOR_MODE`) while HDR is on, standard
@@ -226,9 +218,7 @@ pub fn choose(monitor: isize, profile: &str) -> bool {
         return true;
     }
     // A profile not yet associated with this display: associate it as the default for this mode, then try again.
-    let added = unsafe {
-        ColorProfileAddDisplayAssociation(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, ptr, screen.adapter, screen.source, true, advanced)
-    };
+    let added = unsafe { ColorProfileAddDisplayAssociation(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, ptr, screen.adapter, screen.source, true, advanced) };
     if added.is_ok() && set(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER).is_ok() {
         return true;
     }

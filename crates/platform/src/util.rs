@@ -1,5 +1,5 @@
 //! Small helpers shared by the other modules.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -35,13 +35,65 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Velour`, or `VELOUR_HOME` (still honouring `SMOOTH_HOME`) for tests and portable use.
+/// A data folder from before the rename (`%LOCALAPPDATA%\Velour`) is copied once, safely, into the new one; the old
+/// folder stays untouched as a backup (and as a fallback when copying fails).
 pub fn data_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("SMOOTH_HOME") {
-        return p.into();
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        if let Some(p) = std::env::var_os("VELOUR_HOME").or_else(|| std::env::var_os("SMOOTH_HOME")) {
+            return p.into();
+        }
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let new = base.join(smooth_core::APP);
+        let old = base.join(smooth_core::LEGACY_APP);
+        let marker = old.join(".migrated-to-velour");
+        if !new.exists() && old.is_dir() && !marker.exists() {
+            match migrate_dir(&old, &new) {
+                Ok(()) => {
+                    let _ = std::fs::write(marker, b"migrated\n");
+                }
+                // Keep using the old folder if copying fails, so no setting is lost.
+                Err(_) => return old,
+            }
+        }
+        new
+    })
+    .clone()
+}
+
+fn migrate_dir(old: &Path, new: &Path) -> std::io::Result<()> {
+    let name = new.file_name().and_then(|n| n.to_str()).unwrap_or("Velour");
+    let tmp = new.with_file_name(format!("{name}.migrating-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy_tree(old, &tmp, true)?;
+    if new.exists() {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Ok(());
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    std::fs::rename(&tmp, new).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&tmp);
+    })
+}
+
+fn copy_tree(from: &Path, to: &Path, top: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        // Transient state of the copy that was running before: not settings, and stale after a restart.
+        if top && (name == "taskbar.txt" || name == ".migrated-to-velour") {
+            continue;
+        }
+        let (src, dst) = (entry.path(), to.join(&name));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&src, &dst, false)?;
+        } else if kind.is_file() {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn now() -> i64 {
@@ -394,7 +446,8 @@ pub fn character_group(c: char, language: &str) -> Option<String> {
     use std::sync::{Mutex, OnceLock};
     use windows::core::HSTRING;
     use windows::Globalization::Collation::CharacterGroupings;
-    static CACHE: OnceLock<Mutex<HashMap<(String, char), Option<String>>>> = OnceLock::new();
+    type GroupCache = OnceLock<Mutex<HashMap<(String, char), Option<String>>>>;
+    static CACHE: GroupCache = OnceLock::new();
     let key = (language.to_string(), c);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(found) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) {
@@ -402,11 +455,7 @@ pub fn character_group(c: char, language: &str) -> Option<String> {
     }
     let text = HSTRING::from(c.to_string());
     let ask = || -> windows::core::Result<HSTRING> {
-        let groups = if language.is_empty() {
-            CharacterGroupings::new()?
-        } else {
-            CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())?
-        };
+        let groups = if language.is_empty() { CharacterGroupings::new()? } else { CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())? };
         groups.Lookup(&text)
     };
     // WinRT must be started on this thread; a worker or a test thread may not have done so yet.
@@ -431,22 +480,19 @@ pub fn character_group_index(language: &str, label: &str) -> Option<usize> {
     use std::sync::{Mutex, OnceLock};
     use windows::core::HSTRING;
     use windows::Globalization::Collation::CharacterGroupings;
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), Option<usize>>>> = OnceLock::new();
+    type GroupIndexCache = OnceLock<Mutex<HashMap<(String, String), Option<usize>>>>;
+    static CACHE: GroupIndexCache = OnceLock::new();
     let key = (language.to_string(), label.to_string());
     let cache = CACHE.get_or_init(Default::default);
     if let Some(found) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) {
         return found;
     }
     let ask = || -> windows::core::Result<Option<usize>> {
-        let groups = if language.is_empty() {
-            CharacterGroupings::new()?
-        } else {
-            CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())?
-        };
+        let groups = if language.is_empty() { CharacterGroupings::new()? } else { CharacterGroupings::Create(&HSTRING::from(language)).or_else(|_| CharacterGroupings::new())? };
         let mut i = 0usize;
         let it = groups.First()?;
         while it.HasCurrent()? {
-            if it.Current()?.Label()?.to_string() == label {
+            if it.Current()?.Label()? == label {
                 return Ok(Some(i));
             }
             it.MoveNext()?;
@@ -477,6 +523,23 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn an_old_data_folder_is_copied_to_the_new_name_and_kept() {
+        let base = std::env::temp_dir().join(format!("velour-migrate-{}", std::process::id()));
+        let (old, new) = (base.join("Smooth"), base.join("Velour"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(old.join("stash")).unwrap();
+        std::fs::write(old.join("config.toml"), "name = \"Ada\"\n").unwrap();
+        std::fs::write(old.join("stash").join("picture.bin"), b"pixels").unwrap();
+        std::fs::write(old.join("taskbar.txt"), "1").unwrap();
+        super::migrate_dir(&old, &new).unwrap();
+        assert_eq!(std::fs::read_to_string(new.join("config.toml")).unwrap(), "name = \"Ada\"\n");
+        assert_eq!(std::fs::read(new.join("stash").join("picture.bin")).unwrap(), b"pixels");
+        assert!(!new.join("taskbar.txt").exists(), "transient state of the old run is not carried over");
+        assert_eq!(std::fs::read_to_string(old.join("config.toml")).unwrap(), "name = \"Ada\"\n", "the old folder stays as a backup");
+        assert!(!base.join("Velour.migrating").exists() && std::fs::read_dir(&base).unwrap().count() == 2, "no temporary folder is left behind");
+        let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
     fn character_groups_follow_windows_collation() {

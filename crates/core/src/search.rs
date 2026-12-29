@@ -172,6 +172,10 @@ impl WebEngine {
     }
 }
 
+/// How many searches are kept, and how many of them the empty Search page offers.
+pub const HISTORY_MAX: usize = 50;
+pub const HISTORY_SHOWN: usize = 6;
+
 /// `<keyword> <words>`: the engine the user set up under that keyword, with its name and the address to open.
 pub fn engine(query: &str, engines: &[WebEngine]) -> Option<(String, String)> {
     let (word, rest) = query.trim().split_once(char::is_whitespace)?;

@@ -1,6 +1,6 @@
 # What this fork costs
 
-Smooth is small on purpose; a fork that adds features must stay inside the same budget. These are the limits, how they
+Velour is small on purpose; a fork that adds features must stay inside the same budget. These are the limits, how they
 are measured, and what the fork measured on the development machine on 2026-12-27.
 
 ## Budgets
@@ -25,15 +25,15 @@ one 1600×1067 screen at 100 % scaling):
    being loaded only moves the peak); processor time is the average CPU second of the window with the **busiest second
    left out**, so a single notification, tray icon or wallpaper change cannot decide the verdict.
 
-`-DataDir C:\some\Smooth` runs the same with a copy of somebody's real settings and data folder. `-Mode ""` measures
-the real thing with the taskbar hidden. `-Exe target\fast\smooth.exe` measures another build.
+`-DataDir C:\some\Velour` runs the same with a copy of somebody's real settings and data folder. `-Mode ""` measures
+the real thing with the taskbar hidden. `-Exe target\fast\velour.exe` measures another build.
 
 ### Why the settle time matters
 
 On this machine the desktop wallpaper is a slideshow (every 30 min, `HKCU\Control Panel\Personalization\Desktop
-Slideshow`). When it changes, Smooth decodes and blurs the new picture: for two to four seconds private memory rises by
+Slideshow`). When it changes, Velour decodes and blurs the new picture: for two to four seconds private memory rises by
 40–60 MiB and the processor is busy, then both fall back. The same rise was measured with the upstream v0.6.0 binary
-(median 65.6 MiB in one window), so it belongs to Smooth, not to this fork. A window that starts 10–25 s after launch
+(median 65.6 MiB in one window), so it belongs to Velour, not to this fork. A window that starts 10–25 s after launch
 sometimes catches it; a window after 28 s does not. Tray icons, a weather answer or a notification can also wake the
 program for a moment; the median and the 12 s total keep one such second from deciding the result.
 
@@ -55,7 +55,7 @@ plain-copy pass and the Monet-family control tones:
 | Compiler/linker layout changes | the rest |
 
 The 15 other languages carry the English words as placeholders for the new texts; translating them costs nothing on
-disk (the same lines, different bytes). `target\fast\smooth.exe` is for development only and is not shipped.
+disk (the same lines, different bytes). `target\fast\velour.exe` is for development only and is not shipped.
 
 ## What is not spent at idle
 

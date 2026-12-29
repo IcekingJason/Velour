@@ -62,6 +62,11 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         _ => None,
     }
 }
+/// Whether a floating panel is pulled to the middle of the bar. Quick settings keep their anchor under the
+/// status island so controls stay where the click came from, even with centred panels on.
+fn centred_floating(st: &State, w: &What) -> bool {
+    st.cfg.bar.floating_panels && st.cfg.bar.floating_center && panel_owner(w).is_some() && !matches!(w, What::Menu(_) | What::Quick(_))
+}
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
@@ -243,11 +248,8 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
-        }
+        let base = if st.pal.dark { 1.0 } else { 0.55 };
+        base * st.cfg.look.shadow.clamp(0.0, 1.0)
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -327,17 +329,6 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
-        // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
-            let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
-            if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
-                let dx = old.rect.x - new.x;
-                places.retain_mut(|(i, r)| {
-                    r.x += dx;
-                    *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
-                });
-            }
-        }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
@@ -417,11 +408,13 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                // A folder popup floats beside its tile, over the Start panel.
+                What::Menu(Menu::TileFolder(_)) => layout::above(st, cx.ctx, p.from, s, 10.0),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => {
-                    if st.cfg.bar.floating_center {
+                    if centred_floating(st, w) {
                         // Floating, but kept over the middle of the bar as a growing panel would be.
                         layout::centered_popover(st, cx.ctx, s)
                     } else {
@@ -445,7 +438,7 @@ impl Overlay {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                    let centred = st.cfg.bar.floating_panels && st.cfg.bar.floating_center && panel_owner(&p.what).is_some() && !matches!(p.what, What::Menu(_));
+                    let centred = centred_floating(st, &p.what);
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
@@ -718,6 +711,14 @@ impl Overlay {
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
+    /// The Start surface on this screen, wherever it is showing (grown from an island or floating), with the size of
+    /// its scrolled body and a point in that body's content units.
+    pub fn start_content(&self, x: f32, y: f32) -> Option<(f32, (f32, f32))> {
+        let s = self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet].into_iter().flatten()).find(|s| s.what == What::Start)?;
+        let w = s.content_width()?;
+        let p = s.content_point(x - s.rect.x, y - s.rect.y)?;
+        Some((w, p))
+    }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
@@ -893,6 +894,16 @@ impl Overlay {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }
+    /// Update a dragged Start grid's compositor layers directly, without painting the page again.
+    pub fn drag_tiles(&mut self, st: &State, motion: Motion) {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet].into_iter().flatten()) {
+            if s.what == What::Start && s.page.has_drag() {
+                let what = s.what.clone();
+                let _ = s.page.sync_tile_drag(&cx, &what, false);
+            }
+        }
+    }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
@@ -1025,11 +1036,17 @@ mod tests {
             // The background apps panel is independent of floating panels and never centred with them.
             assert_eq!(panel_owner(&What::Background), None);
             assert_eq!(grows_from(&st, &What::Background), None);
+            assert_eq!(panel_owner(&What::Calendar), None, "the calendar is a standalone popover above the date");
+            assert_eq!(grows_from(&st, &What::Calendar), None);
         }
         st.cfg.bar.floating_panels = true;
         st.cfg.bar.floating_center = true;
         assert_eq!(panel_owner(&What::Background), None);
         assert_eq!(grows_from(&st, &What::Background), None);
+        // Quick settings stay anchored to the status island, never forced to the middle.
+        assert!(centred_floating(&st, &What::Home));
+        assert!(!centred_floating(&st, &What::Quick(Quick::Main)));
+        assert!(!centred_floating(&st, &What::Quick(Quick::Wifi)));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

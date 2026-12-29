@@ -41,6 +41,8 @@ pub mod g {
     pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
+    /// Fluent's filled folder (FolderFill).
+    pub const FOLDER_FILL: char = '\u{E8D5}';
     pub const FILE: char = '\u{E8A5}';
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
@@ -91,6 +93,124 @@ pub mod g {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Art {
+    Home,
+    /// The Quick settings / control centre glyph; kept ready for its own surfaces.
+    #[allow(dead_code)]
+    Options,
+    Clipboard,
+    Todo,
+    Bell,
+    Pin,
+    Apps,
+    /// Draws paths
+    #[allow(dead_code)]
+    Keyboard,
+}
+
+/// Draws one of the two-tone icons whose shapes are taken from the official Fluent UI System Icons 24 px assets,
+/// recoloured with `primary` and `secondary`.
+pub fn draw_art(p: &Painter, r: Rect, art: Art, primary: Color, secondary: Color) {
+    const HOME_DOOR: &str = "M9 13H15V21H9V13Z";
+    const HOME_BODY: &str = "M13.4508 4.53318C12.6128 3.82618 11.3872 3.82618 10.5492 4.53318L3.79916 10.2277C3.29241 10.6552 3 11.2845 3 11.9475V19.2526C3 20.2191 3.7835 21.0026 4.75 21.0026H7.75H9.5V15.25C9.5 14.5707 10.0418 14.018 10.7169 14.0004H13.2831C13.9582 14.018 14.5 14.5707 14.5 15.25V21.0026H16.25H19.25C20.2165 21.0026 21 20.2191 21 19.2526V11.9475C21 11.2845 20.7076 10.6552 20.2008 10.2277L13.4508 4.53318Z";
+    const HOME_ROOF_A: &str = "M12.8044 2.2988C12.3455 1.9004 11.6545 1.9004 11.1956 2.2988L2.40744 9.92806C1.90688 10.3626 1.86123 11.1118 2.30548 11.6014C2.74973 12.0911 3.51565 12.1357 4.01621 11.7012L12 4.77023L19.9838 11.7012C20.4844 12.1357 21.2503 12.0911 21.6945 11.6014C22.1388 11.1118 22.0931 10.3626 21.5926 9.92806L12.8044 2.2988Z";
+    const HOME_ROOF_B: &str = "M11.1956 2.2988C11.6545 1.9004 12.3455 1.9004 12.8044 2.2988L21.5926 9.92806C22.0931 10.3626 22.1388 11.1118 21.6945 11.6014C21.2503 12.0911 20.4844 12.1357 19.9838 11.7012L12 4.77023L4.01621 11.7012C3.51565 12.1357 2.74973 12.0911 2.30548 11.6014C1.86123 11.1118 1.90688 10.3626 2.40744 9.92806L11.1956 2.2988Z";
+    const OPTIONS_TOP: &str =
+        "M22 7.25C22 6.83579 21.6642 6.5 21.25 6.5H2.75L2.64823 6.50685C2.28215 6.55651 2 6.8703 2 7.25C2 7.66421 2.33579 8 2.75 8H21.25L21.3518 7.99315C21.7178 7.94349 22 7.6297 22 7.25Z";
+    const OPTIONS_BOTTOM: &str =
+        "M22 16.75C22 16.3358 21.6642 16 21.25 16H2.75L2.64823 16.0068C2.28215 16.0565 2 16.3703 2 16.75C2 17.1642 2.33579 17.5 2.75 17.5H21.25L21.3518 17.4932C21.7178 17.4435 22 17.1297 22 16.75Z";
+    const OPTIONS_TOP_KNOB: &str = "M18.5 7.25C18.5 9.04493 17.0449 10.5 15.25 10.5C13.4551 10.5 12 9.04493 12 7.25C12 5.45507 13.4551 4 15.25 4C17.0449 4 18.5 5.45507 18.5 7.25Z";
+    const OPTIONS_BOTTOM_KNOB: &str = "M12 16.75C12 18.5449 10.545 20 8.75004 20C6.95512 20 5.50004 18.5449 5.50004 16.75C5.50004 14.9551 6.95512 13.5 8.75004 13.5C10.545 13.5 12 14.9551 12 16.75Z";
+    const CLIPBOARD_BOARD: &str = "M4 6.25C4 5.00736 5.00736 4 6.25 4H17.75C18.9926 4 20 5.00736 20 6.25V19.75C20 20.9926 18.9926 22 17.75 22H6.25C5.00736 22 4 20.9926 4 19.75V6.25Z";
+    const CLIPBOARD_CLIP: &str = "M8 4.25C8 5.49264 9.00736 6.5 10.25 6.5H13.75C14.9926 6.5 16 5.49264 16 4.25C16 3.00736 14.9926 2 13.75 2H10.25C9.00736 2 8 3.00736 8 4.25Z";
+    const TODO_BOARD: &str = "M3 6.25C3 4.45507 4.45507 3 6.25 3H17.75C19.5449 3 21 4.45507 21 6.25V17.75C21 19.5449 19.5449 21 17.75 21H6.25C4.45507 21 3 19.5449 3 17.75V6.25Z";
+    const TODO_MARKS: &str = "M12.5 9.25C12.5 9.66421 12.8358 10 13.25 10H16.75C17.1642 10 17.5 9.66421 17.5 9.25C17.5 8.83579 17.1642 8.5 16.75 8.5H13.25C12.8358 8.5 12.5 8.83579 12.5 9.25ZM13.2501 14C12.8358 14 12.5001 14.3358 12.5001 14.75C12.5001 15.1642 12.8358 15.5 13.2501 15.5H16.7499C17.1642 15.5 17.4999 15.1642 17.4999 14.75C17.4999 14.3358 17.1642 14 16.7499 14H13.2501ZM10.7803 8.78033C11.0732 8.48744 11.0732 8.01256 10.7803 7.71967C10.4874 7.42678 10.0126 7.42678 9.71967 7.71967L8.25 9.18934L7.78033 8.71967C7.48744 8.42678 7.01256 8.42678 6.71967 8.71967C6.42678 9.01256 6.42678 9.48744 6.71967 9.78033L7.71967 10.7803C8.01256 11.0732 8.48744 11.0732 8.78033 10.7803L10.7803 8.78033ZM10.7803 13.2197C10.4874 12.9268 10.0126 12.9268 9.71967 13.2197L8.25 14.6893L7.78033 14.2197C7.48744 13.9268 7.01256 13.9268 6.71967 14.2197C6.42678 14.5126 6.42678 14.9874 6.71967 15.2803L7.71967 16.2803C8.01256 16.5732 8.48744 16.5732 8.78033 16.2803L10.7803 14.2803C11.0732 13.9874 11.0732 13.5126 10.7803 13.2197Z";
+    const BELL_BODY: &str = "M12 2.00391C16.1421 2.00391 19.5 5.36177 19.5 9.50391V13.5024L20.9183 16.6625C20.9732 16.7848 21.0016 16.9174 21.0016 17.0515C21.0016 17.5762 20.5763 18.0015 20.0516 18.0015H3.95219C3.8184 18.0015 3.68613 17.9733 3.56402 17.9186C3.08515 17.7042 2.87073 17.1422 3.08511 16.6633L4.50001 13.5028L4.50011 9.49099L4.50453 9.24107C4.6436 5.21035 7.95588 2.00391 12 2.00391Z";
+    const BELL_CLAPPER: &str = "M15 18C15 19.6569 13.6569 21 12 21C10.3431 21 9 19.6569 9 18C9 16.3431 10.3431 15 12 15C13.6569 15 15 16.3431 15 18Z";
+    const PIN_NEEDLE: &str = "M9.53033 15.5304L4.28033 20.7804C3.98744 21.0733 3.51256 21.0733 3.21967 20.7804C2.92678 20.4875 2.92678 20.0126 3.21967 19.7197L8.46967 14.4697L9.53033 15.5304Z";
+    const PIN_BODY: &str = "M21.0682 7.75765L16.2425 2.93189C14.9152 1.60462 12.6777 1.96772 11.8382 3.6466L9.40283 8.51748C9.31514 8.69287 9.16224 8.82694 8.9769 8.89096L4.81062 10.3302C3.93793 10.6317 3.68202 11.7427 4.33489 12.3956L11.6046 19.6653C12.2574 20.3181 13.3684 20.0622 13.6699 19.1895L15.1092 15.0232C15.1732 14.8379 15.3073 14.685 15.4827 14.5973L20.3535 12.1619C22.0324 11.3224 22.3955 9.08491 21.0682 7.75765Z";
+    const APPS_TOP_LEFT: &str = "M3 5.25C3 4.00736 4.00736 3 5.25 3H10.25C11.4926 3 12.5 4.00736 12.5 5.25V11C12.5 11.5523 12.0523 12 11.5 12H4C3.44772 12 3 11.5523 3 11V5.25Z";
+    const APPS_BOTTOM_RIGHT: &str =
+        "M18.75 11.5C19.9926 11.5 21 12.5074 21 13.75V18.75C21 19.9926 19.9926 21 18.75 21H13C12.4477 21 12 20.5523 12 20L12 12.5C12 11.9477 12.4477 11.5 13 11.5L18.75 11.5Z";
+    const APPS_BOTTOM_LEFT: &str =
+        "M12.5 20C12.5 20.5523 12.0523 21 11.5 21L5.25 21C4.00736 21 3 19.9926 3 18.75L3 12.5C3 11.9477 3.44772 11.5 4 11.5L11.5 11.5C12.0523 11.5 12.5 11.9477 12.5 12.5L12.5 20Z";
+    const APPS_TOP_RIGHT: &str = "M15.4103 2.15901C16.2889 1.28033 17.7136 1.28033 18.5922 2.15901L21.8435 5.41027C22.7222 6.28895 22.7222 7.71357 21.8435 8.59225L18.5922 11.8435C17.7136 12.7222 16.2889 12.7222 15.4103 11.8435L12.159 8.59225C11.2803 7.71357 11.2803 6.28895 12.159 5.41027L15.4103 2.15901Z";
+    const KEYBOARD_BODY: &str =
+        "M19.7454 5C20.988 5 21.9954 6.00736 21.9954 7.25V16.7546C21.9954 17.9972 20.988 19.0046 19.7454 19.0046H4.25C3.00736 19.0046 2 17.9972 2 16.7546V7.25C2 6.00736 3.00736 5 4.25 5H19.7454Z";
+    match art {
+        Art::Home => {
+            p.path_fill(HOME_DOOR, r, secondary);
+            p.path_fill(HOME_BODY, r, primary);
+            p.path_fill(HOME_ROOF_A, r, secondary);
+            p.path_fill(HOME_ROOF_B, r, secondary);
+        }
+        Art::Options => {
+            p.path_fill(OPTIONS_TOP, r, secondary);
+            p.path_fill(OPTIONS_BOTTOM, r, secondary);
+            p.path_fill(OPTIONS_TOP_KNOB, r, primary);
+            p.path_fill(OPTIONS_BOTTOM_KNOB, r, primary);
+        }
+        Art::Clipboard => {
+            p.path_fill(CLIPBOARD_BOARD, r, primary);
+            p.path_fill(CLIPBOARD_CLIP, r, secondary);
+        }
+        Art::Todo => {
+            p.path_fill(TODO_BOARD, r, secondary);
+            p.path_fill(TODO_MARKS, r, primary);
+        }
+        Art::Bell => {
+            p.path_fill(BELL_CLAPPER, r, secondary);
+            p.path_fill(BELL_BODY, r, primary);
+        }
+        Art::Pin => {
+            p.path_fill(PIN_NEEDLE, r, secondary);
+            p.path_fill(PIN_BODY, r, primary);
+        }
+        Art::Apps => {
+            p.path_fill(APPS_TOP_LEFT, r, secondary);
+            p.path_fill(APPS_BOTTOM_RIGHT, r, secondary);
+            p.path_fill(APPS_BOTTOM_LEFT, r, secondary);
+            p.path_fill(APPS_TOP_RIGHT, r, primary);
+        }
+        Art::Keyboard => {
+            p.path_fill(KEYBOARD_BODY, r, primary);
+            let s = r.w.min(r.h) / 24.0;
+            let (ox, oy) = (r.x + (r.w - 24.0 * s) / 2.0, r.y + (r.h - 24.0 * s) / 2.0);
+            for x in [6.0, 8.995, 11.995, 14.995, 17.995] {
+                p.circle(ox + x * s, oy + 9.0 * s, s, secondary);
+            }
+            for x in [7.505, 10.505, 13.505, 16.5] {
+                p.circle(ox + x * s, oy + 12.0 * s, s, secondary);
+            }
+            p.fill(rect(ox + 6.0 * s, oy + 14.5 * s, 12.0 * s, 1.5 * s), 0.75 * s, secondary);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabIcon {
+    Start,
+    Search,
+    Art(Art),
+}
+#[derive(Clone)]
+pub struct IconTab {
+    pub icon: TabIcon,
+    pub count: u32,
+    pub on: bool,
+    pub act: Act,
+    /// English or already translated name, used for the tooltip and screen readers.
+    pub label: String,
+    /// The family tone of this tab's icon and count badge; the accent is the default.
+    pub tint: Tint,
+}
+
+/// Height reserved at the bottom of Search and Home for the shared Start / Search / Home switcher, and the gap
+/// above it. Start puts the same switcher in the middle of its existing footer.
+pub const NAV_H: f32 = 40.0;
+pub const NAV_GAP: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Button,
     Toggle(bool),
@@ -136,8 +256,6 @@ pub struct Sprite {
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
-    /// Name to take a letter from while there is no icon.
-    Letter(String),
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -148,13 +266,19 @@ pub enum Drawn {
     Tray,
     /// Show desktop: a filled monitor after the Fluent screen glyph, in the same two tones.
     Desk,
+    /// The two-tone keyboard mark of the optional input button: a filled badge with `中` in its native mode, or an
+    /// outlined one with `A` for plain letters.
+    Input(bool),
+    /// A two-tone Fluent icon drawn from paths (`Art::Apps` for an app without one, `Art::Keyboard` for touch input).
+    Art(Art),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
-            (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Art(a), Drawn::Art(b)) => a == b,
+            (Drawn::Input(a), Drawn::Input(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Search, Drawn::Search) | (Drawn::Tray, Drawn::Tray) | (Drawn::Desk, Drawn::Desk) => true,
             _ => false,
         }
@@ -228,6 +352,16 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn center(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Center));
+    }
+    /// A label wrapped to at most the height of `r`, vertically centred there (one line in a two-line box sits in the
+    /// middle, two lines fill it), so grid rows stay aligned.
+    pub fn wrap_label(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
+        if s.is_empty() || r.w <= 0.0 {
+            return;
+        }
+        let h = self.p.shared().measure(s, size, weight, Some(r.w)).1.min(r.h);
+        let y = r.y + ((r.h - h) / 2.0).max(0.0);
+        self.p.text(s, rect(r.x, y, r.w, r.h), TextStyle { size, weight, align: Align::Center, color, wrap: true });
     }
     pub fn right(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Right));
@@ -322,6 +456,63 @@ impl<'a, 'p> Ui<'a, 'p> {
             s.role = Role::Radio(*on);
         }
     }
+    /// A row of icon-only tabs in the same well as `segments`, for places where the icons are recognisable on their
+    /// own. An optional count sits in a small badge beside the icon.
+    pub fn icon_tabs(&mut self, r: Rect, items: &[IconTab]) {
+        if items.is_empty() {
+            return;
+        }
+        let c = self.c;
+        self.p.fill(r, 12.0, c.well);
+        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        for (item, cell) in items.iter().zip(cells) {
+            if item.on {
+                self.p.fill(cell, 9.5, c.raised);
+            }
+            let tone = super::views::search::tint_color(&c, item.tint);
+            let ink = smooth_core::color::ink_on(tone);
+            let badge = (item.count > 0).then(|| if item.count > 99 { "99+".to_string() } else { item.count.to_string() });
+            let badge_w = badge.as_ref().map_or(0.0, |t| (self.p.measure(t, 9.0, 600) + 8.0).max(15.0));
+            let group_w = 22.0 + if badge.is_some() { 3.0 + badge_w } else { 0.0 };
+            let left = cell.cx() - group_w / 2.0;
+            let icon = rect(left, cell.cy() - 11.0, 22.0, 22.0);
+            match item.icon {
+                TabIcon::Start | TabIcon::Search => {
+                    let pal = if item.on { Palette { accent: tone, ..c } } else { Palette { accent: c.dim, text: c.dim, ..c } };
+                    let d = if item.icon == TabIcon::Start { Drawn::Mark } else { Drawn::Search };
+                    draw_sprite(self.p, &pal, &d, icon.inset(1.0, 1.0));
+                }
+                TabIcon::Art(art) => {
+                    let (primary, secondary) = if item.on { (tone, tone.mix(c.text, 0.55)) } else { (c.dim, c.faint) };
+                    draw_art(self.p, icon, art, primary, secondary);
+                }
+            }
+            if let Some(text) = badge {
+                let b = rect(left + 25.0, cell.cy() - 7.5, badge_w, 15.0);
+                self.p.fill(b, 7.5, tone);
+                self.center(&text, b, 9.0, 600, ink);
+            }
+            let label = if item.count > 0 { format!("{} {}", item.label, item.count) } else { item.label.clone() };
+            let s = self.spot(cell, &label, 9.5, item.act.clone());
+            s.role = Role::Radio(item.on);
+            s.tip = Some(label);
+        }
+    }
+    /// The icon-only Start / Search / Home switcher at the bottom of those three panels, centred in `area`.
+    pub fn nav_tabs(&mut self, area: Rect, active: &What) {
+        let r = rect(area.cx() - 75.0, area.cy() - 18.0, 150.0, 36.0);
+        let item = |icon, name: &'static str, what: What, tint: Tint| IconTab {
+            icon,
+            count: 0,
+            on: active == &what,
+            act: if active == &what { Act::None } else { Act::Open(what) },
+            label: smooth_core::i18n::tr(name).into(),
+            tint,
+        };
+        let items =
+            [item(TabIcon::Start, "Start", What::Start, Tint::Accent), item(TabIcon::Search, "Search", What::Search, Tint::Cool), item(TabIcon::Art(Art::Home), "Home", What::Home, Tint::Mint)];
+        self.icon_tabs(r, &items);
+    }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
         self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
@@ -389,6 +580,10 @@ impl<'a, 'p> Ui<'a, 'p> {
                 Some(b) => self.p.image_fit(&b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),
             },
+            IconRef::Site(u) => match self.st.icon(&crate::icons::favicon_key(u)) {
+                Some(b) => self.p.image_fit(&b, r, 1.0),
+                None => self.p.icon(g::GLOBE, r, r.h * 0.56, self.c.text),
+            },
         }
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
@@ -422,8 +617,21 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Art(art) => draw_art(p, r, *art, c.accent, c.accent.mix(c.text, 0.55)),
+        Drawn::Input(native) => {
+            let s = r.h.min(r.w);
+            let b = rect(r.cx() - s * 0.34, r.cy() - s * 0.34, s * 0.68, s * 0.68);
+            let q = s * 0.17;
+            if *native {
+                p.fill(b, q, c.accent);
+                p.text("中", b, Ui::style(s * 0.40, 700, c.on_accent, Align::Center));
+            } else {
+                p.fill(b, q, c.track);
+                p.stroke(b, q, (s * 0.05).max(1.0), c.accent);
+                p.text("A", b, Ui::style(s * 0.38, 700, c.accent, Align::Center));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

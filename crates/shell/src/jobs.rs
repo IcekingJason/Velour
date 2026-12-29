@@ -47,6 +47,8 @@ pub enum Msg {
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
+    /// A sorted All apps tree built off the interface thread: its turn, language tag and sections.
+    StartSections(u64, String, Vec<(String, Vec<crate::views::start::Node>)>),
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -76,8 +78,10 @@ pub enum Msg {
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour (automatic), Monet's colour and six-colour palette from it, and
-    /// blurred ones for glass, by screen.
-    Wallpaper(Pixels, Option<Color>, Option<smooth_core::color::Monet>, Vec<(isize, Pixels)>),
+    /// blurred ones for glass, by screen. The turn keeps an older answer from replacing a newer one.
+    Wallpaper(u64, Pixels, Option<Color>, Option<smooth_core::color::Monet>, Vec<(isize, Pixels)>),
+    /// Windows or a virtual desktop switch may have changed the desktop picture.
+    WallpaperChanged,
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
@@ -115,12 +119,14 @@ impl Link {
     }
 }
 
+type PictureQueue = Arc<(Mutex<VecDeque<(String, Option<isize>)>>, Condvar)>;
+
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads. Pictures the page is
 /// showing right now go to the front of the queue, ahead of pictures somebody scrolled past.
-pub struct Loader(Arc<(Mutex<VecDeque<(String, Option<isize>)>>, Condvar)>);
+pub struct Loader(PictureQueue);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let queue: Arc<(Mutex<VecDeque<(String, Option<isize>)>>, Condvar)> = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let queue: PictureQueue = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
         for _ in 0..4 {
             let queue = queue.clone();
             let link = link.clone();
@@ -256,6 +262,17 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
     tx
 }
 
+/// Sort the All apps tree without holding up the interface. Returns the turn of this build.
+pub fn start_sections(link: &Link, apps: Vec<os::apps::App>, all: bool, tag: String) -> u64 {
+    static SECTIONS: AtomicU64 = AtomicU64::new(0);
+    let (link, turn) = (link.clone(), SECTIONS.fetch_add(1, SeqCst) + 1);
+    thread("start apps", move || {
+        let tree = crate::views::start::sections_for_apps(&apps, all, &tag);
+        link.send(Msg::StartSections(turn, tag, tree));
+    });
+    turn
+}
+
 static APPS: AtomicU64 = AtomicU64::new(0);
 pub fn apps(link: &Link) {
     let link = link.clone();
@@ -318,7 +335,7 @@ pub fn describe(link: &Link, exe: String) {
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    thread("recent", move || link.send(Msg::Recent(os::apps::recent(40))));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
@@ -487,6 +504,8 @@ pub struct Found {
     pub claude: bool,
     /// OpenCode keeps an OpenCode Go key or sign-in on this PC.
     pub opencode_go: bool,
+    /// OpenCode Go accounts whose last refresh failed and whose shown reading is the last good one, by id.
+    pub opencode_stale: Vec<String>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -541,10 +560,20 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         t3.retain(|p| p.seen > newest - 86400);
         let go = os::opencode::login();
         let opencode_go = go.is_some();
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, opencode_go, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, opencode_go, opencode_stale: vec![], own: vec![] };
         if cfg.opencode_go {
             if let Some(go) = &go {
-                all.extend(opencode_go_plans(go, os::util::now()));
+                let (mut plans, failed) = opencode_go_plans(go, os::util::now());
+                if !failed.is_empty() {
+                    // A timeout, an expired token or a server error must not make that account disappear; each
+                    // failed id falls back to its own last good reading.
+                    let cached = opencode_cached();
+                    found.opencode_stale = restore_opencode(&mut plans, &failed, &cached);
+                }
+                opencode_remember(&plans);
+                all.extend(plans);
+            } else {
+                opencode_forget();
             }
         }
         if cfg.t3 {
@@ -572,29 +601,91 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         }
     });
 }
-/// Ask OpenCode Go for its limits: the Console sign-in first, then each API key OpenCode keeps.
-/// Every request is a plain GET; a key that OpenCode refuses (401) or a plan without Go (403) just gives nothing.
-fn opencode_go_plans(login: &os::opencode::Login, now: i64) -> Vec<Plan> {
-    let get = |url: &str, headers: &[(&str, &str)]| os::web::request("GET", url, headers, None, 64 << 10, &[], 4000, 8000, |_| {}).ok().filter(|r| r.status == 200).map(|r| r.text());
-    if let Some(c) = &login.console {
-        let url = format!("{}/api/go/status", if c.server.is_empty() { os::opencode::CONSOLE } else { c.server.trim_end_matches('/') });
-        let bearer = format!("Bearer {}", c.token);
-        let mut headers = vec![("Authorization", bearer.as_str()), ("Accept", "application/json")];
-        if !c.org.is_empty() {
-            headers.push(("x-org-id", c.org.as_str()));
+/// The last OpenCode Go plans that came back, so a refresh that fails leaves the accounts and their last update time
+/// in place. The file keeps them across a restart too.
+static OPENCODE_KEPT: Mutex<Option<Vec<Plan>>> = Mutex::new(None);
+
+fn opencode_cache_file() -> PathBuf {
+    data_dir().join("opencode-limits.json")
+}
+
+fn opencode_cached() -> Vec<Plan> {
+    let mut kept = OPENCODE_KEPT.lock().unwrap();
+    kept.get_or_insert_with(|| smooth_core::store::load(&opencode_cache_file())).clone()
+}
+
+fn opencode_remember(plans: &[Plan]) {
+    let mut kept = OPENCODE_KEPT.lock().unwrap();
+    let same = kept.as_deref() == Some(plans);
+    *kept = Some(plans.to_vec());
+    if !same {
+        let _ = smooth_core::store::save(&opencode_cache_file(), &plans);
+    }
+}
+
+fn opencode_forget() {
+    let mut kept = OPENCODE_KEPT.lock().unwrap();
+    let had = kept.get_or_insert_with(|| smooth_core::store::load(&opencode_cache_file())).len();
+    *kept = Some(vec![]);
+    if had > 0 {
+        let _ = std::fs::remove_file(opencode_cache_file());
+    }
+}
+
+/// Adds back the cached reading of each OpenCode Go account whose request just failed, and returns the ids that had
+/// to fall back (shown as stale). Fresh readings are left alone.
+fn restore_opencode(plans: &mut Vec<Plan>, failed: &[String], cached: &[Plan]) -> Vec<String> {
+    let mut stale = vec![];
+    for id in failed {
+        if let Some(old) = cached.iter().find(|p| p.id == *id) {
+            plans.push(old.clone());
+            stale.push(id.clone());
         }
-        if let Some(plan) = get(&url, &headers).and_then(|t| usage::opencode_go_console(&t, now)) {
-            return vec![plan];
+    }
+    stale
+}
+
+/// Ask OpenCode Go for its limits: the Console sign-in first, then each API key OpenCode keeps. Returns the readings
+/// that came back and the ids whose request failed; the caller restores the last good reading for those.
+/// Every request is a plain GET; a key that OpenCode refuses (401) or a plan without Go (403) just gives nothing.
+fn opencode_go_plans(login: &os::opencode::Login, now: i64) -> (Vec<Plan>, Vec<String>) {
+    let get = |url: &str, headers: &[(&str, &str)]| os::web::request("GET", url, headers, None, 64 << 10, &[], 4000, 8000, |_| {}).ok().filter(|r| r.status == 200).map(|r| r.text());
+    let mut failed: Vec<String> = vec![];
+    let miss = |id: &str, failed: &mut Vec<String>| {
+        let id = id.to_string();
+        if !failed.contains(&id) {
+            failed.push(id);
+        }
+    };
+    if let Some(c) = &login.console {
+        let ok = if c.expired {
+            false
+        } else {
+            let url = format!("{}/api/go/status", if c.server.is_empty() { os::opencode::CONSOLE } else { c.server.trim_end_matches('/') });
+            let bearer = format!("Bearer {}", c.token);
+            let mut headers = vec![("Authorization", bearer.as_str()), ("Accept", "application/json")];
+            if !c.org.is_empty() {
+                headers.push(("x-org-id", c.org.as_str()));
+            }
+            if let Some(plan) = get(&url, &headers).and_then(|t| usage::opencode_go_console(&t, now)) {
+                return (vec![plan], vec![]);
+            }
+            false
+        };
+        if !ok {
+            miss("opencode-go", &mut failed);
         }
     }
     let mut out: Vec<Plan> = vec![];
-    for k in &login.keys {
+    for (i, k) in login.keys.iter().enumerate() {
+        let n = i + 1;
+        let id = if n == 1 { "opencode-go".to_string() } else { format!("opencode-go#{n}") };
         let bearer = format!("Bearer {}", k.key);
-        let Some(mut plan) = get(os::opencode::USAGE, &[("Authorization", bearer.as_str()), ("Accept", "application/json")]).and_then(|t| usage::opencode_go(&t, now)) else { continue };
-        let n = out.len() + 1;
-        if n > 1 {
-            plan.id = format!("opencode-go#{n}");
-        }
+        let Some(mut plan) = get(os::opencode::USAGE, &[("Authorization", bearer.as_str()), ("Accept", "application/json")]).and_then(|t| usage::opencode_go(&t, now)) else {
+            miss(&id, &mut failed);
+            continue;
+        };
+        plan.id = id;
         let label = k.label.trim();
         let unnamed = ["", "OpenCode Go", "OpenCode", "API key", "default"].iter().any(|g| g.eq_ignore_ascii_case(label));
         if !unnamed {
@@ -604,7 +695,9 @@ fn opencode_go_plans(login: &os::opencode::Login, now: i64) -> Vec<Plan> {
         }
         out.push(plan);
     }
-    out
+    // A reading that came back (for example from a key after the Console sign-in failed) covers that id.
+    failed.retain(|id| !out.iter().any(|p| &p.id == id));
+    (out, failed)
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
@@ -664,8 +757,10 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     })
 }
 
-/// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
-pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+/// `screens`: the ones that need a blurred picture, as id, x, y, width, height. Returns the turn of this reading.
+pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) -> u64 {
+    static WALLS: AtomicU64 = AtomicU64::new(0);
+    let turn = WALLS.fetch_add(1, SeqCst) + 1;
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
@@ -680,8 +775,9 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, monet, blurred));
+        link.send(Msg::Wallpaper(turn, small, accent, monet, blurred));
     });
+    turn
 }
 
 /// Let the user choose a picture for an app.
@@ -692,4 +788,30 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(id: &str, seen: i64) -> Plan {
+        Plan { id: id.into(), name: id.into(), maker: "OpenCode".into(), seen, ..Default::default() }
+    }
+
+    #[test]
+    fn only_failed_opencode_accounts_fall_back_to_their_last_reading() {
+        let cached = vec![plan("opencode-go", 100), plan("opencode-go#2", 200)];
+        let mut fresh = vec![plan("opencode-go", 300)];
+        let stale = restore_opencode(&mut fresh, &["opencode-go#2".into()], &cached);
+        assert_eq!(stale, ["opencode-go#2"]);
+        assert_eq!(fresh.iter().map(|p| (p.id.as_str(), p.seen)).collect::<Vec<_>>(), [("opencode-go", 300), ("opencode-go#2", 200)]);
+        // A failed id with no earlier reading adds nothing and is not marked stale.
+        let mut empty = vec![];
+        assert!(restore_opencode(&mut empty, &["opencode-go".into(), "opencode-go#2".into()], &[]).is_empty());
+        assert!(empty.is_empty());
+        // A key removed since the cached reading is not restored when it was not among the failed ids.
+        let mut one = vec![plan("opencode-go", 400)];
+        assert!(restore_opencode(&mut one, &[], &cached).is_empty());
+        assert_eq!(one.len(), 1);
+    }
 }

@@ -1,15 +1,18 @@
 //! Input methods and keyboard layouts: the layouts the user has installed, which one the window in front uses, its
 //! IME conversion mode (native language against plain letters), switching layouts, and opening the touch keyboard.
-use std::path::Path;
 use std::ffi::c_void;
+use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::Win32::UI::Input::Ime::{ImmGetDefaultIMEWnd, IMC_SETCONVERSIONMODE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, KLF_NOTELLSHELL, LoadKeyboardLayoutW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, LoadKeyboardLayoutW, KLF_NOTELLSHELL};
 use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane, SHLoadIndirectString};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetDesktopWindow, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_IME_CONTROL, WM_INPUTLANGCHANGEREQUEST};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetDesktopWindow, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_IME_CONTROL,
+    WM_INPUTLANGCHANGEREQUEST,
+};
 
 /// One installed keyboard layout or input method.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,9 +33,19 @@ pub struct Input {
     pub has_ime: bool,
     /// True while the IME is in its native mode (Chinese, Japanese, Korean input); false for plain letters.
     pub native: bool,
+    /// True when the IME is in full-width mode, false for half-width.
+    pub full_shape: bool,
+    /// True when the IME uses native (Chinese) punctuation, false for plain punctuation.
+    pub symbol: bool,
 }
 
-/// The window to ask about: the one Smooth came from while a panel is open, otherwise the foreground window.
+/// Conversion mode bits of `IMC_GETCONVERSIONMODE` / `IMC_SETCONVERSIONMODE` (`IME_CMODE_*`).
+const CMODE_NATIVE: u32 = 0x0001;
+const CMODE_FULLSHAPE: u32 = 0x0008;
+const CMODE_SYMBOL: u32 = 0x0400;
+const IMC_GETCONVERSIONMODE: usize = 1;
+
+/// The window to ask about: the one Velour came from while a panel is open, otherwise the foreground window.
 fn hwnd_of(h: isize) -> HWND {
     HWND(h as *mut c_void)
 }
@@ -52,20 +65,16 @@ fn active_hkl(hwnd: isize) -> isize {
     }
 }
 
-/// The conversion mode of the target window's IME: `(has_ime, native)`. Neither when it has no IME window.
-fn ime_mode(hwnd: isize) -> (bool, bool) {
+/// The conversion mode bits of the target window's IME, or `None` when it has no IME window.
+fn conversion_mode(hwnd: isize) -> Option<u32> {
     unsafe {
         let ime = ImmGetDefaultIMEWnd(hwnd_of(hwnd));
         if ime.0.is_null() {
-            return (false, false);
+            return None;
         }
         let mut out = 0usize;
-        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut out));
-        if ok.0 == 0 {
-            return (false, false);
-        }
-        // IME_CMODE_NATIVE (1): Chinese / Japanese / Korean input; clear means plain letters.
-        (true, (out as u32) & 1 != 0)
+        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(IMC_GETCONVERSIONMODE), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut out));
+        (ok.0 != 0).then_some(out as u32)
     }
 }
 
@@ -112,8 +121,9 @@ fn installed() -> Vec<Layout> {
 /// What the target window (or the foreground window when `target` is 0) uses now, and all installed layouts.
 pub fn snapshot(target: isize) -> Input {
     let hwnd = target_hwnd(target);
-    let (has_ime, native) = ime_mode(hwnd);
-    Input { layouts: installed(), active: active_hkl(hwnd), has_ime, native }
+    let mode = conversion_mode(hwnd);
+    let bit = |mask: u32| mode.is_some_and(|m| m & mask != 0);
+    Input { layouts: installed(), active: active_hkl(hwnd), has_ime: mode.is_some(), native: bit(CMODE_NATIVE), full_shape: bit(CMODE_FULLSHAPE), symbol: bit(CMODE_SYMBOL) }
 }
 
 /// Asks the target window's thread to switch to `hkl`; Windows activates it for that window's thread.
@@ -125,22 +135,30 @@ pub fn switch_layout(target: isize, hkl: isize) -> bool {
     unsafe { PostMessageW(Some(hwnd_of(hwnd)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl)).is_ok() }
 }
 
-/// Turns the IME conversion mode of the target window on (native input) or off (plain letters).
-pub fn set_ime_mode(target: isize, native: bool) -> bool {
+/// Turns one conversion-mode bit of the target window's IME on or off, keeping the other bits as they are.
+pub fn set_ime_flag(target: isize, mask: u32, on: bool) -> bool {
     let hwnd = target_hwnd(target);
+    let Some(mode) = conversion_mode(hwnd) else { return false };
     unsafe {
         let ime = ImmGetDefaultIMEWnd(hwnd_of(hwnd));
-        if ime.0.is_null() {
-            return false;
-        }
-        let mut out = 0usize;
-        if SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut out)).0 == 0 {
-            return false;
-        }
-        let mode = out as u32;
-        let next = if native { mode | 1 } else { mode & !1 };
+        let next = if on { mode | mask } else { mode & !mask };
         SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(IMC_SETCONVERSIONMODE as usize), LPARAM(next as isize), SMTO_ABORTIFHUNG, 300, None).0 != 0
     }
+}
+
+/// Turns the IME conversion mode of the target window on (native input) or off (plain letters).
+pub fn set_ime_mode(target: isize, native: bool) -> bool {
+    set_ime_flag(target, CMODE_NATIVE, native)
+}
+
+/// Switches the IME between full-width and half-width characters.
+pub fn set_ime_full_shape(target: isize, full: bool) -> bool {
+    set_ime_flag(target, CMODE_FULLSHAPE, full)
+}
+
+/// Switches the IME between Chinese/native punctuation and plain punctuation.
+pub fn set_ime_symbol(target: isize, symbol: bool) -> bool {
+    set_ime_flag(target, CMODE_SYMBOL, symbol)
 }
 
 /// The place the Windows touch / on-screen keyboard takes on the desktop, in physical screen pixels:
@@ -189,10 +207,8 @@ pub fn touch_keyboard() -> bool {
         }
     }
     let tabtip = Path::new(r"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe");
-    if tabtip.is_file() {
-        if crate::util::run(&tabtip.to_string_lossy(), "", false) {
-            return true;
-        }
+    if tabtip.is_file() && crate::util::run(&tabtip.to_string_lossy(), "", false) {
+        return true;
     }
     crate::util::run("osk.exe", "", false)
 }

@@ -1,7 +1,8 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
-pub mod bar;
 pub mod background;
+pub mod bar;
 pub mod clips;
+pub mod clock;
 pub mod home;
 pub mod menu;
 pub mod module;
@@ -54,6 +55,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Calendar => tr("Date and time").into(),
         What::Start => tr("Start").into(),
         What::Search => tr("Search").into(),
         What::Background => tr("In the background").into(),
@@ -69,6 +71,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::TileFolder(i)) => start::folder_at(st, *i).map(|t| start::tile_name(st, &t)).unwrap_or_default(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Plugin => st.module.as_ref().map_or_else(|| tr("Loading…").into(), |p| p.title.clone()),
@@ -84,7 +87,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop | I::Search | I::Start | I::Background) => 0,
+        What::Island(I::ShowDesktop | I::Search | I::Start | I::Background | I::TouchKeyboard) => 0,
+        What::Island(I::Input) => NET | POWER | VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -92,12 +96,14 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Weather) => WEATHER,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
-        // The background apps panel lives on its own, outside quick settings; it follows tray and icon changes.
-        What::Background => TRAY | ICONS | VIEW,
+        // The background apps panel lives on its own, outside quick settings; it follows tray, icon and device changes.
+        What::Background => TRAY | ICONS | STATS | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -107,6 +113,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::TileFolder(_)) => VIEW | ICONS | SEARCH,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Plugin => VIEW | EDIT | SEARCH,
@@ -115,11 +122,16 @@ pub fn topics(w: &What) -> u32 {
     }
 }
 
-/// What a surface is, in two parts: the panel around the list, and the list in it. The month
-/// in Home is in neither: opening it only makes the panel taller, painted in place.
+/// What a surface is, in two parts: the panel around the list, and the list in it. A list is replaced
+/// in place when only its contents change; the month calendar has a key of its own.
 pub struct Key {
-    shell: String,
-    content: String,
+    pub(crate) shell: String,
+    pub(crate) content: String,
+}
+impl Key {
+    pub fn content(&self) -> &str {
+        &self.content
+    }
 }
 
 /// How much of a surface a change replaces.
@@ -157,9 +169,10 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        What::Calendar => ("calendar".into(), String::new()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => ("start".into(), String::new()),
+        What::Start => ("start".into(), format!("{:?}", st.start_page)),
         What::Search => (format!("search{}", st.draft(Field::Search).trim().is_empty()), String::new()),
         What::Plugin => (format!("plugin:{}", st.module.as_ref().map_or("", |p| p.module.as_str())), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
@@ -174,6 +187,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
+        What::Calendar => clock::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Search => search::size(st, ctx),
         What::Background => background::size(st, ctx),
@@ -219,6 +233,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Calendar => clock::draw(ui),
         What::Start => start::draw(ui),
         What::Search => search::draw(ui),
         What::Background => background::draw(ui),
@@ -248,6 +263,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
+        What::Menu(Menu::TileFolder(index)) => start::folder_body(ui, *index),
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Search => search::body(ui),

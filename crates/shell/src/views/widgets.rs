@@ -149,7 +149,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+                let key = st.cfg.bar.icons.get(&t.id).map_or(t.id.as_str(), |k| k.as_str());
+                match st.icon(key) {
+                    Some(b) => {
+                        ui.p.image_fit(&b, icon, 1.0);
+                    }
+                    None => draw_art(ui.p, icon, Art::Apps, c.accent, c.accent.mix(c.text, 0.55)),
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };
@@ -195,8 +202,18 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
 
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let Some(w) = &st.weather else {
+        title(ui, &mut a, tr("Weather"), town);
+        let foot = a.cut_bottom(36.0);
+        a.cut_bottom(10.0);
+        ui.empty(a, g::SUN, tr("No weather yet"), tr("Check the connection or choose another town"));
+        let cells = foot.columns(2, 8.0);
+        ui.button(cells[0], Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshWeather);
+        ui.button(cells[1], Some(g::SETTINGS), tr("Settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        return;
+    };
+
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
@@ -280,14 +297,31 @@ fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
 }
 
+fn seen_time(st: &State, seen: i64) -> String {
+    let local = smooth_platform::util::to_local(seen);
+    let day = Date::of(local);
+    let time = st.clock(smooth_core::date::minutes(local));
+    if day == st.today() {
+        time
+    } else {
+        format!("{} {time}", st.date_pattern(day).unwrap_or_else(|| format!("{}-{:02}-{:02}", day.y, day.m, day.d)))
+    }
+}
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let refresh = rect(a.right() - 58.0, a.y - 3.0, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 62.0, 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
+    if st.limits_refreshing {
+        ui.p.icon(g::REFRESH, refresh, 15.0, ui.c.faint);
+        ui.spot(refresh, tr("Refreshing…"), refresh.h / 2.0, Act::None);
+    } else {
+        ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshLimits);
+    }
     a.cut_top(4.0);
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
@@ -311,7 +345,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         None => letter(ui.p, &c, &p.maker, icon),
     }
     h.cut_left(9.0);
-    if now - p.seen > 1800 {
+    let stale = st.found.opencode_stale.iter().any(|id| id == &p.id);
+    if stale {
+        let old = tr("Updated {}").replace("{}", &seen_time(st, p.seen));
+        let w = ui.p.measure(&old, 11.5, 400) + 4.0;
+        ui.right(&old, h.cut_right(w), 11.5, 400, c.warn);
+    } else if now - p.seen > 1800 {
         let old = tr("Last seen {} ago").replace("{}", &span(now - p.seen));
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
@@ -326,8 +365,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let w = w.current(now);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
+        // Past the guide of an even pace until the reset, the bar leans a little towards amber.
+        let ahead = w.gone(now).is_some_and(|g| v > g + 1e-4);
+        let base = load_color(&c, v);
+        let col = if ahead && v <= 0.8 { base.mix(c.warn, 0.45) } else { base };
+        let track = if ahead || v > 0.8 { col.alpha(0.3) } else { c.track };
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { col } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
@@ -338,9 +382,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
         ui.text(&window_name(&w), t, 13.0, 400, c.dim);
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
-        ui.p.fill(bar, 3.5, load_track(&c, v));
+        ui.p.fill(bar, 3.5, track);
         if shown > 0.0 {
-            ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, col);
         }
         // Where an even pace would be by now.
         if let Some(g) = w.gone(now) {

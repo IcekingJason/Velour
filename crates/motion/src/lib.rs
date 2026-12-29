@@ -237,6 +237,14 @@ impl Motion {
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)
     }
+    /// Start tiles reordering: quick, almost no overshoot, settled in about a quarter of a second.
+    pub fn reorder(&self) -> Option<Spring> {
+        self.spring(34.0, 0.86)
+    }
+    /// A picked tile lifting off the grid: a small pop.
+    pub fn lift(&self) -> Option<Spring> {
+        self.spring(30.0, 0.55)
+    }
 }
 
 #[cfg(test)]

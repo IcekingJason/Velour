@@ -7,6 +7,7 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -25,6 +26,8 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// 0–1. 0 when Windows has no GPU counters for this machine.
+    pub gpu: f32,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -49,6 +52,70 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    gpu: Option<GpuQuery>,
+    gpu_tried: bool,
+}
+
+/// `\GPU Engine(*)\Utilization Percentage`, read through Windows' performance data helper.
+struct GpuQuery {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+}
+
+impl GpuQuery {
+    fn open() -> Option<GpuQuery> {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let mut counter = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut counter) != 0 {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            let _ = PdhCollectQueryData(query);
+            Some(GpuQuery { query, counter })
+        }
+    }
+    fn read(&self) -> Option<f32> {
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let (mut bytes, mut count) = (0u32, 0u32);
+            let status = PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+            if status != PDH_MORE_DATA && status != 0 {
+                return None;
+            }
+            if bytes == 0 || count == 0 {
+                return Some(0.0);
+            }
+            // The buffer holds `count` fixed-size items plus the instance-name strings behind them; size it by the
+            // byte count Windows asked for, rounded up to whole items.
+            let n = (bytes as usize).div_ceil(size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
+            let mut items = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); n];
+            let mut bytes = (n * size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()) as u32;
+            if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(items.as_mut_ptr())) != 0 {
+                return None;
+            }
+            let sum: f64 = items
+                .iter()
+                .take(count as usize)
+                .filter(|i| matches!(i.FmtValue.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA))
+                .map(|i| i.FmtValue.Anonymous.doubleValue)
+                .filter(|v| v.is_finite())
+                .sum();
+            Some((sum / 100.0).clamp(0.0, 1.0) as f32)
+        }
+    }
+}
+impl Drop for GpuQuery {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PdhCloseQuery(self.query);
+        }
+    }
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -87,7 +154,12 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        if !self.gpu_tried {
+            self.gpu_tried = true;
+            self.gpu = GpuQuery::open();
+        }
+        let gpu = self.gpu.as_ref().map_or(0.0, |g| g.read().unwrap_or(0.0));
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, gpu, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.

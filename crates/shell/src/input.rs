@@ -38,10 +38,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    /// A tile being moved to another place in the quick-launch grid; `from` is where it is now.
-    Tile {
-        from: usize,
-    },
+    /// A tile being moved to another place (or into a folder) in the quick-launch grid.
+    Tile,
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -190,10 +188,25 @@ impl App {
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
-                        self.grab = Grab::Tile { from };
-                        self.st.tile_drag = Some(crate::views::start::tiles(&self.st));
+                        // Starting another drag while the last one was settling finishes the last one first.
+                        self.cancel(Tick::TileSettle);
+                        if self.st.tile_drag.is_some() {
+                            self.finish_tile_drag();
+                        }
+                        let tiles = crate::views::start::tiles(&self.st);
+                        let Some(surface) = self.screens[n].surface(slot) else { return };
+                        let (lx, ly) = (x - surface.rect.x, y - surface.rect.y);
+                        let (cw, point) = match (surface.content_width(), surface.content_point(lx, ly)) {
+                            (Some(w), Some(p)) => (w, p),
+                            _ => return,
+                        };
+                        let slot_r = crate::views::start::slot_rect(cw, from);
+                        let grip = (point.0 - slot_r.x, point.1 - slot_r.y);
                         self.st.tile_sel = Some(from);
-                        self.drag_tile(n, x, y);
+                        self.st.tile_drag = Some(TileDrag { tiles, from, grip, pointer: point, over: Some(TileDrop::Gap(from)), settling: false, cancel: false, result: None });
+                        self.grab = Grab::Tile;
+                        win::set_cursor(win::Cursor::Move);
+                        self.dirty |= topic::SEARCH | topic::VIEW;
                         return;
                     }
                 }
@@ -239,7 +252,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
-            Grab::Tile { .. } => self.drag_tile(n, x, y),
+            Grab::Tile => self.drag_tile(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -294,9 +307,9 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
-        // The icons that grow under the pointer: the app buttons and the round Start, Search, background apps and
-        // Show desktop buttons.
-        let lifts = |slot: Slot| matches!(slot, Slot::Bar(Island::Apps | Island::Start | Island::Search | Island::Background | Island::ShowDesktop));
+        // The icons that grow under the pointer: the app buttons and the round Start, Search, background apps,
+        // Show desktop and touch keyboard buttons.
+        let lifts = |slot: Slot| matches!(slot, Slot::Bar(Island::Apps | Island::Start | Island::Search | Island::Background | Island::ShowDesktop | Island::TouchKeyboard | Island::Input));
         let over_apps = hit.as_ref().is_some_and(|h| lifts(h.1));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -328,7 +341,18 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        let on_field = spot.as_ref().is_some_and(|s| s.role == Role::Field);
+        let draggable = self.panel() == Some(&What::Start) && self.st.start_page == StartPage::Home && spot.as_ref().is_some_and(|s| matches!(s.act, Act::TileOpen(_)));
+        let cursor = if matches!(self.grab, Grab::Tile) {
+            win::Cursor::Move
+        } else if on_field {
+            win::Cursor::Text
+        } else if draggable && self.st.tile_drag.is_none() {
+            win::Cursor::Hand
+        } else {
+            win::Cursor::Arrow
+        };
+        win::set_cursor(cursor);
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
@@ -539,7 +563,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Tile { .. } => self.drop_tile(),
+            Grab::Tile => self.drop_tile(),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -868,7 +892,7 @@ impl App {
                     self.drop_app(n, &id);
                 }
             }
-            Grab::Tile { .. } => self.drop_tile(),
+            Grab::Tile => self.drop_tile(),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -916,6 +940,8 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::WallTint => self.set(|c| c.look.wall_tint = v.clamp(0.0, 1.0)),
+            Slide::Shadow => self.set(|c| c.look.shadow = v.clamp(0.0, 1.0)),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -955,32 +981,78 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    /// While a tile is dragged, the order in `State::tile_drag` follows the pointer: it takes the place of
-    /// whichever tile it is over. The settings are written once, when it is let go.
+    /// While a tile is dragged, the compositor layers follow the pointer: the others close up, lean away from the
+    /// drop line and later settle back. The settings are written once, when the drop has settled.
     fn drag_tile(&mut self, n: usize, x: f32, y: f32) {
-        let to = match self.screens[n].hit(&self.st, x, y) {
-            Some((slot, Some(place))) => self.screens[n].spot(slot, place).and_then(|(s, _)| match &s.act {
-                Act::TileOpen(j) => Some(*j),
-                _ => None,
-            }),
-            _ => None,
-        };
-        let Some(to) = to else { return };
-        let Grab::Tile { from, .. } = &mut self.grab else { return };
-        let Some(tiles) = self.st.tile_drag.as_mut() else { return };
-        if to == *from || *from >= tiles.len() || to >= tiles.len() {
+        let Some((cw, point)) = self.screens[n].start_content(x, y) else { return };
+        let Some(d) = self.st.tile_drag.as_mut() else { return };
+        if d.settling {
             return;
         }
-        smooth_core::layout::move_item(tiles, *from, to);
-        *from = to;
-        self.st.tile_sel = Some(to);
-        self.dirty |= topic::SEARCH | topic::VIEW;
+        d.pointer = point;
+        d.over = crate::views::start::drop_at(&d.tiles, d.from, point, cw, d.grip);
+        if let Some(o) = d.over {
+            self.st.tile_sel = Some(match o {
+                TileDrop::Gap(k) => k.min(d.tiles.len().saturating_sub(1)),
+                TileDrop::Merge(i) => i,
+            });
+        }
+        self.screens[n].drag_tiles(&self.st, self.motion);
     }
     fn drop_tile(&mut self) {
-        if let Some(tiles) = self.st.tile_drag.take() {
-            self.save_tiles(tiles);
+        let reduced = self.motion.reduced;
+        let Some(d) = self.st.tile_drag.as_mut() else { return };
+        if d.settling {
+            return;
+        }
+        let (from, over) = (d.from, d.over);
+        let mut cancel = true;
+        if let Some(over) = over {
+            let same_slot = matches!(over, TileDrop::Gap(k) if k == from);
+            if !same_slot {
+                let result = crate::views::start::drop_order(&d.tiles, from, over);
+                let same = result == d.tiles;
+                d.result = Some(result);
+                d.cancel = same;
+                d.over = Some(over);
+                cancel = same;
+            }
+        }
+        if cancel {
+            d.result = None;
+            d.cancel = true;
+        }
+        d.settling = true;
+        self.cancel(Tick::TileSettle);
+        self.dirty |= topic::SEARCH | topic::VIEW;
+        if reduced {
+            self.finish_tile_drag();
+        } else {
+            self.after(Tick::TileSettle, 360);
+        }
+    }
+    /// Escape while dragging: the tile springs back to where it came from and nothing is saved.
+    pub fn cancel_tile_drag(&mut self) {
+        self.grab = Grab::None;
+        win::capture(None);
+        win::set_cursor(win::Cursor::Arrow);
+        let reduced = self.motion.reduced;
+        if let Some(d) = self.st.tile_drag.as_mut() {
+            if d.settling {
+                return;
+            }
+            d.settling = true;
+            d.cancel = true;
+            d.result = None;
+            d.over = Some(TileDrop::Gap(d.from));
         }
         self.dirty |= topic::SEARCH | topic::VIEW;
+        self.cancel(Tick::TileSettle);
+        if reduced {
+            self.finish_tile_drag();
+        } else {
+            self.after(Tick::TileSettle, 360);
+        }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
@@ -1057,13 +1129,27 @@ impl App {
     }
     /// A key was pressed while no field had the caret. Start hands over to the Search panel; the others take their
     /// own field (the clips list, a module's line).
-    fn take_typing(&mut self) {
+    fn take_typing(&mut self, keep_ime: bool) {
         if self.st.field.is_some() {
             return;
         }
         if self.panel() == Some(&What::Start) {
             let monitor = self.shown.panel.as_ref().map(|p| p.monitor);
-            self.open(What::Search, monitor, None);
+            self.st.start_nav = false;
+            self.st.start_page = StartPage::Home;
+            if keep_ime {
+                // Do not cancel the input method's composition: it is the first key of what the user is typing.
+                self.open_ime(What::Search, monitor);
+            } else {
+                self.open(What::Search, monitor, None);
+            }
+            // Opening Search starts with an empty box; the key that opened it is typed in by the caller.
+            self.st.drafts.insert(Field::Search, TextBox::default());
+            if keep_ime {
+                self.set_field_keep_ime(Some(Field::Search));
+            } else {
+                self.set_field(Some(Field::Search));
+            }
         } else {
             self.set_field(self.home_field());
         }
@@ -1084,10 +1170,19 @@ impl App {
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
+        self.assign_field(f, true);
+    }
+    /// Move the caret to a field without telling the input method to drop what it is composing.
+    pub(crate) fn set_field_keep_ime(&mut self, f: Option<Field>) {
+        self.assign_field(f, false);
+    }
+    fn assign_field(&mut self, f: Option<Field>, cancel_ime: bool) {
         if self.st.field == f {
             return;
         }
-        self.cancel_ime();
+        if cancel_ime {
+            self.cancel_ime();
+        }
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
@@ -1145,7 +1240,7 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
-        self.take_typing();
+        self.take_typing(true);
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
         match ime {
@@ -1177,10 +1272,16 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
-        self.take_typing();
+        let from_start = self.st.field.is_none() && self.panel() == Some(&What::Start);
+        self.take_typing(false);
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
-        self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
+        if from_start {
+            // The first key in Start opens Search already containing what was typed.
+            self.st.drafts.insert(f, TextBox::new(c.encode_utf8(&mut [0; 4])));
+        } else {
+            self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
+        }
         self.dirty |= topic::EDIT;
         self.edited(f);
     }
@@ -1228,6 +1329,10 @@ impl App {
         if self.composing() {
             return;
         }
+        if k == VK_ESCAPE && matches!(self.grab, Grab::Tile) {
+            self.cancel_tile_drag();
+            return;
+        }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
@@ -1237,15 +1342,26 @@ impl App {
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
+                if self.panel() == Some(&What::Start) && self.st.start_nav {
+                    self.st.start_nav = false;
+                    self.dirty |= topic::VIEW;
+                    return;
+                }
+                if self.panel() == Some(&What::Start) && self.st.start_page != StartPage::Home {
+                    self.st.start_page = StartPage::Home;
+                    self.dirty |= topic::VIEW;
+                    return;
+                }
                 // Inside the drawer of the chosen row: Esc goes back to the row first.
                 if self.panel() == Some(&What::Search) && self.st.hit_action.is_some() {
                     self.st.hit_action = None;
                     self.dirty |= topic::SEARCH;
                     return;
                 }
-                if self.st.field == Some(Field::TileAlias) {
-                    // Leaving an alias as it was.
+                if let Some(f @ (Field::TileAlias | Field::TileName)) = self.st.field {
+                    // Leaving a tile's alias or folder name as it was.
                     self.st.tile_edit = None;
+                    self.st.drafts.insert(f, TextBox::default());
                     self.set_field(None);
                     self.dirty |= topic::VIEW;
                     return;
@@ -1318,12 +1434,19 @@ impl App {
                 return;
             }
             // In the quick-launch grid: arrows choose a tile, Alt + left/right moves it.
-            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.panel() == Some(&What::Start) && !searching && self.focus.is_none() && !menu => {
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.panel() == Some(&What::Start) && self.st.start_page == StartPage::Home && !searching && self.focus.is_none() && !menu => {
                 let n = crate::views::start::tiles(&self.st).len();
                 let alt = win::held(VK_MENU);
-                if alt && matches!(k, VK_LEFT | VK_RIGHT) {
+                if alt && matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
                     if let Some(i) = self.st.tile_sel {
-                        self.act(Act::TileMove(i, if k == VK_LEFT { -1 } else { 1 }), self.keyboard());
+                        const COLS: isize = 6;
+                        let delta = match k {
+                            VK_LEFT => -1,
+                            VK_RIGHT => 1,
+                            VK_UP => -COLS,
+                            _ => COLS,
+                        };
+                        self.act(Act::TileMove(i, delta), self.keyboard());
                     }
                     return;
                 }
@@ -1355,10 +1478,11 @@ impl App {
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
+                        self.remember_search(&h);
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }
-                } else if self.st.field == Some(Field::TileAlias) {
-                    self.submit(Field::TileAlias);
+                } else if let Some(f @ (Field::TileAlias | Field::TileName)) = self.st.field {
+                    self.submit(f);
                 } else if self.panel() == Some(&What::Search) {
                     // The trigger grid: Enter takes the chosen tile.
                     if let Some(f) = crate::views::search::features().get(self.st.selected) {
@@ -1367,7 +1491,7 @@ impl App {
                     }
                 } else if self.panel() == Some(&What::Plugin) {
                     self.module_item(self.st.module_sel, self.keyboard());
-                } else if self.panel() == Some(&What::Start) && self.st.tile_sel.is_some() {
+                } else if self.panel() == Some(&What::Start) && self.st.start_page == StartPage::Home && self.st.tile_sel.is_some() {
                     let i = self.st.tile_sel.unwrap_or(0);
                     self.act(Act::TileOpen(i), self.keyboard());
                 } else if self.panel() == Some(&What::Shell) {
