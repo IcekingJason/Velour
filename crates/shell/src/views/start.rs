@@ -90,13 +90,9 @@ fn heading_in(name: &str, lang: &str) -> Heading {
                 "#".into()
             }
         }
-        Some(c) => smooth_platform::util::character_group(c, lang).filter(|s| !s.is_empty()).unwrap_or_else(|| {
-            if c.is_alphabetic() {
-                c.to_uppercase().next().unwrap_or(c).to_string()
-            } else {
-                "#".into()
-            }
-        }),
+        Some(c) => {
+            smooth_platform::util::character_group(c, lang).filter(|s| !s.is_empty()).unwrap_or_else(|| if c.is_alphabetic() { c.to_uppercase().next().unwrap_or(c).to_string() } else { "#".into() })
+        }
     };
     let label = raw.split('/').next().unwrap_or(&raw).trim();
     let label = if label.is_empty() { raw.clone() } else { label.to_string() };
@@ -134,12 +130,8 @@ fn top_entries(st: &State, apps: &[&smooth_platform::apps::App]) -> Vec<TopEntry
             in_folder[i] = true;
         }
     }
-    let mut out: Vec<TopEntry> = apps
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !in_folder[*i])
-        .map(|(i, a)| TopEntry { name: a.name.clone(), members: vec![i], folder: false, heading: heading(&a.name) })
-        .collect();
+    let mut out: Vec<TopEntry> =
+        apps.iter().enumerate().filter(|(i, _)| !in_folder[*i]).map(|(i, a)| TopEntry { name: a.name.clone(), members: vec![i], folder: false, heading: heading(&a.name) }).collect();
     for mut v in folders.into_values() {
         v.sort_by_cached_key(|&i| (applist::folder_key(&apps[i].name), i));
         let name = apps[v[0]].folder.clone();

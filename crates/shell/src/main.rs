@@ -94,9 +94,7 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
             if let Ok(exe) = std::env::current_exe() {
-                let spawn = |flags: u32| {
-                    Command::new(&exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn()
-                };
+                let spawn = |flags: u32| Command::new(&exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
                 let _ = spawn(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0);
             }
         }

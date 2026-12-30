@@ -1781,11 +1781,7 @@ impl App {
                 }
                 // A curve always moves on, and a panel shows more than the bar.
                 let widget = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_) | What::Module(_) | What::Background));
-                self.dirty |= if widget {
-                    topic::STATS
-                } else {
-                    views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
-                };
+                self.dirty |= if widget { topic::STATS } else { views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0) };
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),

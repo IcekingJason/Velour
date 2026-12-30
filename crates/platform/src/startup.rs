@@ -7,7 +7,7 @@
 //! Velour keep the user's ordinary rights. No background service is installed: the interface has to live in the
 //! user's session.
 use std::path::Path;
-use windows::core::{BSTR, Interface, Result};
+use windows::core::{Interface, Result, BSTR};
 use windows::Win32::Foundation::VARIANT_TRUE;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::TaskScheduler::*;
@@ -78,13 +78,7 @@ fn tasks() -> Result<Tasks> {
 /// Whether the high-priority task is registered and enabled.
 pub fn task_installed() -> bool {
     let Ok(t) = tasks() else { return false };
-    unsafe {
-        t.root
-            .GetTask(&BSTR::from(TASK_NAME))
-            .and_then(|task| task.Enabled())
-            .map(|enabled| enabled.as_bool())
-            .unwrap_or(false)
-    }
+    unsafe { t.root.GetTask(&BSTR::from(TASK_NAME)).and_then(|task| task.Enabled()).map(|enabled| enabled.as_bool()).unwrap_or(false) }
 }
 
 /// The program the high-priority task runs, if it is registered and enabled.
