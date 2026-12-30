@@ -175,7 +175,8 @@ const NEW_TEXTS = [
     zhCn: '留空则跟随界面语言；可用 yyyy、MMM、dd、dddd 等格式符',
     zhTw: '留空則跟隨介面語言；可用 yyyy、MMM、dd、dddd 等格式符',
   },
-  { en: 'Keep floating panels centred', zhCn: '浮动面板保持居中', zhTw: '浮動面板保持置中' },
+  { en: 'Center core feature panels', zhCn: '居中核心功能面板', zhTw: '置中核心功能面板' },
+  { en: 'Pill idle', zhCn: '胶囊待机', zhTw: '膠囊待機' },
   {
     en: 'Start, Home, search and the others open over the middle of the bar',
     zhCn: '开始菜单、主页、搜索等面板在任务栏正中上方打开',

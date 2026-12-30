@@ -1,7 +1,7 @@
 # This fork: Velour, shaped for speed
 
 This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.6.0 and released here as `0.6.1-alpha.1`.
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.1-alpha.1`.
 It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
@@ -108,30 +108,17 @@ Where search lives, if you want to change it:
 | `crates/shell/src/input.rs`, `jobs.rs`, `app.rs` | Typing and keys, delayed jobs (files, suggestions, preview), state handling |
 | `crates/platform/src/indexer.rs`, `arke.rs`, `everything.rs`, `files.rs`, `web.rs`, `uapi.rs` | Registered file indexers (Arke, Everything, Windows), HTTP, uAPI |
 
-### Quick-launch grid in Start
+### Start folders and the upstream pin model
 
-- Tiles are no longer only apps. A tile is an **app**, a **site** from the shelf, a **file or folder**, or any **web
-  address**. Pin any of them from a search row (*Pin to Start*) or remove them from the tile's right-click menu.
-- **Trigger aliases**: give a tile a short alias (`gh`, `rs`, `np`). Typing `@rs` or just `rs` (two letters or more, or
-  any prefix after `@`) puts that tile first, ahead of calculations and apps. Tiles show their alias as a small badge.
-- **Order by hand**: drag a tile over another one (they trade places while the pointer is over them), or select a tile
-  with the arrow keys and press **Alt+← / Alt+→**. The right-click menu has *Move left*, *Move right*, *Set alias…* and
-  *Remove from Start*.
-- The grid is still the taskbar's pins until the first change; after that it lives in `config.toml`:
+Upstream 0.7.1 brings its own Start pin model (`smooth_core::start::{StartPins, Pin, Tile, Folder}`): Start's
+pinned grid holds apps and folders. Dragging one app onto another makes a folder, the right-click menu can rename or
+ungroup it, and `bar.start_pins` stores app ids and `{ id, name, apps }` folders. Velour 0.7.1 uses that model rather
+than the fork's old quick-launch grid: `TileKind::Site`/`File`/`Web`, aliases and the separate `Act::TilePin` actions
+were dropped, and site or file rows in Search no longer offer *Pin to Start* (apps still do). Old configs that still
+have the old object entries under `start_pins` keep the rest of their settings; only that key is dropped. Search's
+own trigger tiles, history and mode signs below stay.
 
-```toml
-[bar]
-start_pins = [
-  { kind = "site", target = "https://github.com", alias = "gh", name = "GitHub" },
-  { kind = "app", target = "notepad", alias = "np" },
-  { kind = "file", target = 'C:\Users\me\Documents\report.docx', alias = "rep" },
-  { kind = "web", target = "https://www.rust-lang.org", alias = "rs" },
-]
-```
-
-Old configs with `start_pins = ["notepad", "steam:10"]` still load: a bare string is an app tile.
-
-### Signs in Start
+### Signs in Search
 
 | Typed | What happens |
 | --- | --- |
@@ -139,7 +126,6 @@ Old configs with `start_pins = ["notepad", "steam:10"]` still load: a bare strin
 | `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). Needs the chosen indexer or the Windows index. |
 | `:rust` | Web mode: Bing's suggestions above the direct search row. Enter searches the chosen suggestion. |
 | `=2+2*3` | Calculator mode (SuperDuperUltraLauncher's `=`): one result row, Enter copies the number. `=sqrt(16)`, `=pi*2`, `=15% of 80` work too; a slip like `=nope` or `=1/0` falls back to ordinary search. Without `=` a sum typed into the box still shows its result among the rows, as before. |
-| `@alias` | The pinned tile with that alias first. |
 
 ### Sites shelf
 
@@ -294,7 +280,7 @@ cycles the sorts, and hovering a row selects it as before.
 
 ### Start on its own, Search as a round two-tone icon
 
-- **Start is an island of its own** (`Island::Start`, switched on by default and now a switch under
+- **Start and Search can be islands of their own** (`Island::Start` / `Island::Search`, available as switches under
   *Settings → Bar → Islands*; default order `… pill, search, start, apps …`). It is no longer drawn inside the apps
   island: `start_button` in `views/bar.rs` gives it the same round, four-lobe mark (`Drawn::Mark`) as before, now in a
   **40 × 40 px circle** like Show desktop and the AI button (no slot padding). Dragging it moves it
@@ -316,7 +302,7 @@ cycles the sorts, and hovering a row selects it as before.
 
 ### Start: All apps by letter, with folders that open in place
 
-The top of Start stays what it was: the quick-launch tile grid and recent files. **All apps** below them is now the
+The top of Start is the upstream pinned-app grid (with folders and drag reordering) and recent files. **All apps** below them is now the
 catalogue, the way Windows' own Start menu arranges it:
 
 - **Letter sections.** Apps and folders are sorted by name (case- and accent-blind through `search::fold`) and grouped
@@ -493,8 +479,11 @@ their own, opened from that panel with the usual back arrow:
 
 ### OpenCode Go limits
 
-OpenCode Go's limits live on OpenCode's servers, so Velour asks for them when the AI limits refresh (every minute while
-the island is on the bar, every ten without it):
+OpenCode Go's limits live on OpenCode's servers. They are **opt-in and off by default**: Velour asks for them when
+the user switches on *Settings → AI limits → OpenCode Go* (`[ai] opencode_go = true`), on the AI limits refresh every
+minute while the island is on the bar and every ten without it. Existing configs are turned off once by
+`Config::migrate_legacy` (`islands_version` below 4), and a fresh config starts off. While the switch is off,
+`jobs::limits` never calls `platform::opencode::login`, so `opencode.db` and `auth.json` are never opened.
 
 - The login is the one OpenCode keeps on this PC. OpenCode 2's `opencode.db` (`credential` table, opened read-only)
   gives the active `opencode-go` API key, the legacy `opencode` API key when there is no `opencode-go` one, or the
@@ -513,8 +502,9 @@ the island is on the bar, every ten without it):
   `Found::opencode_stale`) and the AI limits panel then shows that account's last successful update time in amber
   (`Updated <time>`, with the date if it was another day). The panel header always has a **Refresh** button
   (`Act::RefreshLimits`) that asks all sources again at once and shows `Refreshing…` until the answer arrives.
-- The switch is *Settings → AI limits → OpenCode Go* (`[ai] opencode_go`, on by default). With no login found the row
-  says where to sign in.
+- The switch is *Settings → AI limits → OpenCode Go* (`[ai] opencode_go`, **off by default**); when off its
+  subtitle says that turning it on will read the OpenCode key kept on this PC. With no login found the row says where
+  to sign in.
 - `cargo run -p smooth-platform --example probe -- opencode-go` shows what Velour found and asks, without printing the key.
 
 ### Background apps panel, tray recovery and Start icons
@@ -707,7 +697,7 @@ cargo run -p smooth-platform --example probe -- preview https://www.rust-lang.or
 cargo run -p smooth-platform --example probe -- ps Write-Output hello
 ```
 
-Views with settings tried out: `target\fast\velour.exe --render settings-look out.png wall=docs/images/dark.jpg
+Views with settings tried out: `target\fast\velour.exe --render settings-look out.png wall=wallpaper.jpg
 accent=monet date=yyyy-MM-dd`, `--render settings-bar out.png floating`, `--render clips out.png`, `--render bar out.png
 ai=trio aidetail=names`, `--render settings-ai out.png ai=trio`, `--render start-folders out.png`.
 
@@ -722,7 +712,7 @@ on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFOR
 ## Notes
 
 - Updates look at `IcekingJason/Velour` (`crates/core/src/release.rs`), not upstream, so upstream releases are never
-  installed over this fork. Pre-release tags such as `v0.6.1-alpha.1` are published as GitHub pre-releases and are
+  installed over this fork. Pre-release tags such as `v0.7.1-alpha.1` are published as GitHub pre-releases and are
   ignored by the in-app updater, which only follows the latest full release.
 - The fork's first batch has new interface texts translated into Simplified and Traditional Chinese; the other
   language files carry the English text as a placeholder so that every catalogue stays complete (the tests check it).

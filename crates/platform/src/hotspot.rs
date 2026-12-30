@@ -5,6 +5,8 @@
 use windows::Networking::Connectivity::{ConnectionProfile, NetworkInformation};
 use windows::Networking::NetworkOperators::{NetworkOperatorTetheringManager, TetheringCapability, TetheringOperationStatus, TetheringOperationalState};
 
+pub const PAGE: &str = "ms-settings:network-mobilehotspot";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     /// No connection profile or no Wi-Fi adapater able to share the connection.
@@ -57,4 +59,18 @@ pub fn set(on: bool) -> bool {
         Ok(r) => r.Status().is_ok_and(|s| s == TetheringOperationStatus::Success || s == TetheringOperationStatus::AlreadyOn),
         Err(_) => false,
     }
+}
+
+/// `None` when it cannot be used here, for example without a connection to share.
+pub fn get() -> Option<bool> {
+    match status() {
+        Status::Off => Some(false),
+        Status::On | Status::Busy => Some(true),
+        Status::Unavailable => None,
+    }
+}
+
+/// Whether that worked. It takes a few seconds.
+pub fn switch(on: bool) -> bool {
+    set(on)
 }

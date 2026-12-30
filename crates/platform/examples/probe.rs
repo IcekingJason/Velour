@@ -24,11 +24,11 @@ fn main() {
             }
             "wins" => {
                 let l = wins::Lister::default();
-                for w in l.list() {
-                    println!("{} [{}] {} min={} full={:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
+                for (w, aside) in l.list(false) {
+                    println!("{} [{}] {} min={} full={:?} left out={aside:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
                 }
                 let t = Instant::now();
-                l.list();
+                l.list(false);
                 println!("second listing {:?}", t.elapsed());
             }
             "apps" => {
@@ -123,13 +123,13 @@ fn main() {
                 let v = apps::installed();
                 let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
                 for a in &v {
-                    let key = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.join(" / ") };
+                    let key = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.clone() };
                     groups.entry(key).or_default().push(a.name.clone());
                 }
                 println!("{} apps in {} groups (shortcut-only: {})", v.len(), groups.len(), v.iter().filter(|a| a.id.contains(":\\")).count());
                 let mut seen: std::collections::BTreeMap<String, Vec<String>> = Default::default();
                 for a in &v {
-                    let g = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.join(" / ") };
+                    let g = if a.folder.is_empty() { "(top)".to_string() } else { a.folder.clone() };
                     seen.entry(a.name.to_lowercase()).or_default().push(g);
                 }
                 for (n, where_) in &seen {
@@ -152,7 +152,7 @@ fn main() {
                 {
                     let t = Instant::now();
                     let size = std::env::var("ICON_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(64);
-                    println!("{id}: {:?} {:?}", apps::icon(&id, size), t.elapsed());
+                    println!("{id}: {:?} {:?}", apps::icon(&id, size, false), t.elapsed());
                 }
             }
             "audio" => {
@@ -167,10 +167,24 @@ fn main() {
                 wait(900);
             }
             "net" => {
-                let tx = net::start(show("net"));
+                let tx = net::start(show("net"), show("device"));
                 let _ = tx.send(net::Cmd::Scan);
                 let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
+            }
+            // Without their names, so that the answer can be shown to somebody else.
+            "devices" => {
+                let one = |d: &net::Bluetooth| println!("  {:?}, connected: {}, battery: {:?}", d.kind, d.connected, d.battery);
+                let t = Instant::now();
+                let list = std::sync::Arc::new(move |n: net::Net| {
+                    println!("{} devices after {:?}", n.devices.len(), t.elapsed());
+                    n.devices.iter().for_each(one);
+                });
+                let tx = net::start(list, show("one came or left"));
+                let _ = tx.send(net::Cmd::Devices);
+                wait(3000);
+                let _ = tx.send(net::Cmd::WatchDevices(true));
+                wait(3000);
             }
             "power" => {
                 println!("{:?} {:?}", power::battery(), power::mode());
@@ -181,17 +195,18 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
-                s.top(5, false);
+                let ask = stats::Ask { disks: true, disk_activity: true, gpu: true, celsius: true, ..Default::default() };
+                s.sample(&ask);
+                s.top(5, stats::By::Cpu, &Default::default());
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(&ask), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", s.top(4, stats::By::Cpu, &Default::default()), t.elapsed());
             }
             "clip" => println!(
                 "{}",
-                match clipboard::read(0) {
+                match clipboard::read_changed(0, &mut 0) {
                     Some(clipboard::Clip::Text(t)) => format!("text, {} characters", t.chars().count()),
                     Some(clipboard::Clip::Files(f)) => format!("{} files", f.len()),
                     Some(clipboard::Clip::Image(p)) => format!("{p:?}"),
@@ -214,6 +229,11 @@ fn main() {
                     let t = Instant::now();
                     println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
+            }
+            // Time to switch to Xbox mode and back.
+            "xbox" => {
+                wins::watch_xbox(show("xbox mode"));
+                wait(60000);
             }
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
@@ -317,7 +337,7 @@ fn main() {
                     Some(v) => {
                         println!("{} session(s)", v.len());
                         for a in v.iter().take(20) {
-                            println!("  {:?} {:?} [{}] {} · {}", a.source, a.phase, a.id, a.title, a.project);
+                            println!("  {:?} {:?} [{}] {} · {}", a.by, a.phase, a.id, a.title, a.project);
                         }
                     }
                 }

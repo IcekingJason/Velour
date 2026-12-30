@@ -4,14 +4,20 @@
 //! `%LOCALAPPDATA%\Velour\icon-cache` once they have been found, so that the next start does not ask the shell for
 //! four hundred icons again. The cache costs disk space, not memory: only the icons a panel shows are held in RAM.
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, image, util, wins};
+use smooth_platform::{apps, image, util, vault, wins};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use std::sync::Once;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Pixels of an app icon; depends on how fine the screens are.
 pub static SIZE: AtomicI32 = AtomicI32::new(64);
+
+/// Are they seen on a light ground? Some apps have another picture for it.
+pub static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Do full squares get round corners?
+pub static ROUND: AtomicBool = AtomicBool::new(false);
 
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
@@ -42,11 +48,14 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(origin) = key.strip_prefix(FAVICON) {
         return favicon(key, origin, px);
     }
+    // Windows cannot look into the pictures that were copied.
+    let ours = |p, max| vault::ours(p).then(|| image::decode(&vault::read(p).ok()?, max).ok()).flatten();
     if let Some(p) = key.strip_prefix("preview:") {
-        return apps::preview(p, 256);
+        return ours(p, 256).or_else(|| apps::preview(p, 256));
     }
     if let Some(p) = key.strip_prefix(BIG) {
-        return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+        let big = crate::jobs::BIG;
+        return ours(p, big).or_else(|| image::load(p, big).ok()).or_else(|| apps::preview(p, 256));
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
@@ -57,29 +66,30 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }
+    let round = |p| if ROUND.load(Relaxed) { image::round_off(p) } else { p };
     let ext = std::path::Path::new(key).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // An icon chosen by the user, or a picture standing for a file: read the picture itself, never cached as an app icon.
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
-        return image::load(key, 96).ok();
+        return image::load(key, SIZE.load(Relaxed).max(96) as u32).ok().map(round);
     }
     if let Some(p) = read_cache(key, px) {
-        return Some(p);
+        return Some(round(p));
     }
     // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
-    let mut found = own.or_else(|| apps::icon(key, px));
+    let own = window.filter(|_| matches!(ext.as_str(), "exe" | "lnk") && !apps::has_icon(key)).and_then(wins::icon);
+    let mut found = own.or_else(|| apps::icon(key, px, LIGHT.load(Relaxed)));
     if found.is_none() && !key.contains(":\\") {
         // A Start menu entry whose shell icon could not be read: try the program its shortcut starts.
         let target = apps::target(key);
         if !target.is_empty() && !target.eq_ignore_ascii_case(key) {
-            found = apps::icon(&target, px);
+            found = apps::icon(&target, px, LIGHT.load(Relaxed));
         }
     }
-    let found = found.or_else(|| apps::sender_icon(key));
+    let found = found.or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon));
     if let Some(ref p) = found {
         write_cache(key, px, p);
     }
-    found
+    found.map(round)
 }
 
 /// A website's icon, kept in the icon cache: fresh for two weeks, and even a stale copy still answers when the

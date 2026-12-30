@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::date::{clock, minutes, Date};
-use smooth_core::i18n::{long_date, month_year, tr, weekday_short};
+use smooth_core::i18n::{tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 const W: f32 = 440.0;
@@ -21,12 +21,9 @@ const AGENDA_TOP: f32 = 12.0;
 const AGENDA_HEAD: f32 = 22.0;
 
 fn weeks(st: &State) -> usize {
-    if !st.month {
-        return 1;
-    }
-    let first = Date::new(st.day.y, st.day.m, 1);
-    let start = first.week_start(st.cfg.general.week_starts_monday);
-    ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
+    let (first, len) = st.month_of(st.day);
+    let start = first.week_start(st.first_day());
+    ((first.days() - start.days() + len) as usize).div_ceil(7)
 }
 fn main_height(st: &State) -> f32 {
     (WEEKDAY_H + weeks(st) as f32 * ROW_H).max(MAIN_MIN)
@@ -48,10 +45,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (W, ctx.fit(want, 24.0))
 }
 
-/// The month grid's first day: the first of the shown month, or the week around the chosen day.
+/// The month grid's first day: the first of the shown month.
 fn first_day(st: &State) -> Date {
-    let base = if st.month { Date::new(st.day.y, st.day.m, 1) } else { st.day };
-    base.week_start(st.cfg.general.week_starts_monday)
+    st.month_of(st.day).0.week_start(st.first_day())
 }
 
 /// An analog clock face like the reference: a ring, minute and hour ticks, numbers 1–12, and hour,
@@ -101,14 +97,11 @@ pub fn draw(ui: &mut Ui) {
     let cw = ui.p.measure(&clock_text, 20.0, 600) + 4.0;
     ui.text(&clock_text, head.cut_left(cw), 20.0, 600, c.text);
 
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| Act::Day(st.day.add_months(n as i32));
     ui.icon_button(head.cut_right(28.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
-    let month_text = month_year(Date::new(st.day.y, st.day.m, 1));
+    let month_text = st.month_year(Date::new(st.day.y, st.day.m, 1));
     let mw = ui.p.measure(&month_text, 13.0, 600) + 20.0;
     let title = head.cut_right(mw);
-    let s = ui.spot(title.inset(-2.0, 2.0), tr("Whole month"), 8.0, Act::Month);
-    s.role = Role::Toggle(st.month);
-    s.tip = Some(tr("Whole month").into());
     ui.center(&month_text, title, 13.0, 600, c.text);
     ui.icon_button(head.cut_right(28.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
     if st.day != today {
@@ -131,7 +124,7 @@ pub fn draw(ui: &mut Ui) {
         let row = grid.cut_top(ROW_H);
         for (i, cell) in row.columns(7, 2.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
-            if st.month && d.m != st.day.m {
+            if d.m != st.day.m {
                 continue;
             }
             let on = d == st.day;
@@ -151,25 +144,41 @@ pub fn draw(ui: &mut Ui) {
             } else {
                 c.text
             };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.5, q.w, q.h - 2.0), 13.5, if on || is_today { 600 } else { 500 }, col);
+            let mut number = rect(q.x, q.y - 1.5, q.w, q.h - 2.0);
+            let second = st.second(d);
+            if second.is_some() {
+                number.y -= 4.0;
+                number.h -= 2.0;
+            }
+            ui.center(&st.day_number(d), number, 13.5, if on || is_today { 600 } else { 500 }, col);
+            if let Some(o) = &second {
+                ui.center(&o.number, rect(cell.x, q.y + 14.0, cell.w, 12.0), 9.0, 400, if on { c.on_accent } else { c.dim });
+            }
             let count = st.agenda(d).len().min(3) as f32;
             for k in 0..count as usize {
                 ui.p.circle(q.cx() + (k as f32 - (count - 1.0) / 2.0) * 5.0, q.bottom() - 5.0, 1.5, if on { c.on_accent.alpha(0.85) } else { c.accent });
             }
-            let label = st.date_pattern(d).unwrap_or_else(|| long_date(d));
-            ui.spot(cell, &label, 14.0, Act::Day(d)).role = Role::Radio(on);
+            let label = st.date_pattern(d).unwrap_or_else(|| st.long_date(d));
+            let spot = ui.spot(cell, &label, 14.0, Act::Day(d));
+            spot.role = Role::Radio(on);
+            if let Some(o) = second {
+                spot.detail = o.full.clone();
+            }
         }
     }
 
     // Below: the chosen day's events and a line to add one.
     a.cut_top(AGENDA_TOP);
     let list = st.agenda(st.day);
-    let title = st.date_pattern(st.day).unwrap_or_else(|| long_date(st.day));
+    let mut title = st.date_pattern(st.day).unwrap_or_else(|| st.long_date(st.day));
+    if let Some(o) = st.second(st.day) {
+        title += &format!(" · {}", o.full);
+    }
     ui.text(&title, a.cut_top(AGENDA_HEAD), 13.0, 600, c.text);
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(EMPTY_H).inset(2.0, 0.0), 12.5, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (i, (start, end, title, place, own, _link)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(EVENT_H).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
@@ -214,22 +223,21 @@ mod tests {
     #[test]
     fn a_month_view_has_four_to_six_rows() {
         let mut st = state(Date::new(2026, 12, 28));
-        st.month = true;
-        st.cfg.general.week_starts_monday = false;
+        use smooth_core::config::Week;
+        st.cfg.general.week = Week::Sunday;
         assert_eq!((weeks(&st), first_day(&st)), (5, Date::new(2026, 11, 29)));
         st.day = Date::new(2026, 2, 1);
-        st.cfg.general.week_starts_monday = true;
+        st.cfg.general.week = Week::Monday;
         assert_eq!(weeks(&st), 5, "February 2026 starts on Sunday and has 28 days under Monday first");
         let mut st = state(Date::new(2026, 6, 1));
-        st.month = true;
-        st.cfg.general.week_starts_monday = false;
+        st.cfg.general.week = Week::Monday;
         assert_eq!(weeks(&st), 5, "June 2026 begins on Monday");
         let mut st = state(Date::new(2026, 8, 1));
-        st.month = true;
-        st.cfg.general.week_starts_monday = true;
+        st.cfg.general.week = Week::Monday;
         assert_eq!(weeks(&st), 6, "August 2026 begins on Saturday");
+        // The standalone panel always shows the whole month, whatever Home's small calendar was showing.
         st.month = false;
-        assert_eq!((weeks(&st), first_day(&st)), (1, Date::new(2026, 7, 27)));
+        assert_eq!((weeks(&st), first_day(&st)), (6, Date::new(2026, 7, 27)));
     }
 
     #[test]

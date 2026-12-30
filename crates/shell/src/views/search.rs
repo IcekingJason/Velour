@@ -53,7 +53,7 @@ pub fn mode(st: &State) -> Mode {
     let q = st.draft(Field::Search).trim();
     let bare = |a: &str, b: &str| q == a || q == b;
     // A sign on its own already picks the mode: the user has chosen the tool and is about to say what to do with it.
-    if bare("=", "＝") || smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma()).is_some()) {
+    if bare("=", "＝") || smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma(), smooth_platform::util::thousand_points()).is_some()) {
         Mode::Calculator
     } else if smooth_core::search::file_only(q).is_some() {
         Mode::Files
@@ -892,7 +892,7 @@ mod tests {
         st.results = crate::search::results(&st, "gh");
         // The first row of `gh` is a site with actions to offer, so it opens a drawer.
         st.selected = 0;
-        assert!(st.results[0].more.iter().any(|m| m.1 == tr("Pin to Start")));
+        assert!(st.results[0].more.iter().any(|m| m.1 == tr("Copy the link")));
         assert_eq!(drawer(&st), DRAWER);
         let (_, tall) = size(&st, ctx);
         // A row with nothing more to offer does not grow: the web search row at the bottom.

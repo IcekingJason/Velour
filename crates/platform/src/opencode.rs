@@ -1,11 +1,83 @@
-//! What OpenCode keeps on this computer for OpenCode Go: its API keys and its Console sign-in.
-//! Read-only, from the database OpenCode 2 keeps, or from the `auth.json` of older versions.
+//! The sessions of OpenCode, from the database it keeps on this computer. Nothing is written there.
 use crate::sqlite::Db;
-use serde_json::Value;
-use smooth_core::agents::{Agent, Phase, Source};
-use std::ffi::CStr;
+use smooth_core::agents::{Agent, Maker, Row};
+use std::ffi::{CStr, CString};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+/// Its database, if OpenCode has been used on this computer.
+pub fn database() -> Option<PathBuf> {
+    let dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let data = dir("XDG_DATA_HOME").or_else(|| Some(dir("USERPROFILE")?.join(r".local\share")))?;
+    Some(data.join(r"opencode\opencode.db")).filter(|f| f.is_file())
+}
+/// Changes whenever something was written.
+pub fn stamp(db: &Path) -> Option<(u64, SystemTime)> {
+    // New entries go to a second file first. The time in the folder lags behind, only an open file tells the real one.
+    let m = File::open(db.with_extension("db-wal")).or_else(|_| File::open(db)).ok()?.metadata().ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// Since version 2 a session says itself how it goes. `?1` is now, in thousandths of a second. Whoever crashes says nothing any more, so
+/// a run has to have been heard of within half a day.
+const SESSIONS: &str = "
+s AS (SELECT *, COALESCE(time_busy > COALESCE(time_idle, 0), 0) AND time_updated > ?1 - 43200000 AS busy FROM session_v2
+  WHERE time_updated > ?1 - 172800000 AND time_archived IS NULL)
+SELECT id, title, directory, parent_id, time_busy,
+  CASE WHEN busy THEN 'running' WHEN idle_outcome = 'succeeded' THEN 'completed' WHEN idle_outcome = 'failed' THEN 'failed' END,
+  CASE WHEN busy AND EXISTS (SELECT 1 FROM session_part p WHERE p.session_id = s.id AND p.type = 'tool'
+    AND json_extract(p.data, '$.name') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END
+FROM s";
+/// Before that only its last message tells. One that ends with the use of a tool is followed by another. After half an hour without a word
+/// nothing goes on any more, but a question can wait for half a day.
+const OLDER: &str = "
+s AS (SELECT s.*, m.id AS last, m.data, json_extract(m.data, '$.error.name') AS error,
+    COALESCE((SELECT MAX(p.time_updated) FROM part p WHERE p.message_id = m.id), m.time_created) AS heard
+  FROM session s LEFT JOIN message m ON m.id = (SELECT n.id FROM message n WHERE n.session_id = s.id ORDER BY n.time_created DESC, n.id DESC LIMIT 1)
+  WHERE s.time_updated > ?1 - 172800000 AND s.time_archived IS NULL)
+SELECT id, title, directory, parent_id, last,
+  CASE WHEN error = 'MessageAbortedError' THEN '' WHEN error IS NOT NULL THEN 'failed'
+    WHEN json_extract(data, '$.time.completed') IS NOT NULL AND COALESCE(json_extract(data, '$.finish'), '') NOT IN ('tool-calls', 'unknown') THEN 'completed'
+    WHEN heard > ?1 - 1800000 THEN 'running' END,
+  CASE WHEN heard > ?1 - 43200000 AND EXISTS (SELECT 1 FROM part p WHERE p.message_id = last
+    AND json_extract(p.data, '$.tool') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END
+FROM s";
+
+/// `None` when there is no such database, or one of a version this does not understand.
+pub fn read(db: &Path) -> Option<Vec<Row>> {
+    sessions(&Db::open(db)?, "", crate::util::now() * 1000)
+}
+/// `tables`: takes the place of those in the database.
+fn sessions(db: &Db, tables: &str, now: i64) -> Option<Vec<Row>> {
+    let ask = |what: &str| db.rows(&CString::new(format!("WITH {tables}{what}")).ok()?, now);
+    // After an update both are there, but only one is still written to.
+    let rows = ask(SESSIONS).filter(|r| !r.is_empty()).or_else(|| ask(OLDER))?;
+    let row = |v: Vec<String>| {
+        let [id, title, directory, parent, run, status, request] = <[String; 7]>::try_from(v).ok()?;
+        let project = directory.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+        let title = if title.trim().is_empty() { "OpenCode".into() } else { title };
+        Some(Row { id, title, project, parent, run, status, request, ..Default::default() })
+    };
+    rows.into_iter().map(row).collect()
+}
+
+/// The sessions of OpenCode as agents, or `None` when its database is not here.
+pub fn agents() -> Option<Vec<Agent>> {
+    let db = database()?;
+    let rows = read(&db)?;
+    Some(smooth_core::agents::agents(&rows, Maker::OpenCode))
+}
+
+/// The address that shows a session in the app of OpenCode, or in OpenChamber.
+pub fn link(app: &str, session: &str) -> String {
+    let id = smooth_core::search::encode(session);
+    if app.starts_with("OpenChamber") {
+        format!("openchamber://session/{id}?host=local")
+    } else {
+        format!("opencode://session/{id}")
+    }
+}
 
 /// The usage endpoint of OpenCode Go; the key goes in `Authorization: Bearer …`.
 pub const USAGE: &str = "https://opencode.ai/zen/go/v1/usage";
@@ -34,140 +106,6 @@ pub struct Login {
     pub console: Option<Console>,
 }
 
-/// The session database of OpenCode, when it is on this computer.
-fn agent_database() -> Option<PathBuf> {
-    database(&root()?)
-}
-
-/// Changes whenever OpenCode writes something: cheap enough to ask every two seconds.
-pub fn agent_stamp() -> Option<(u64, SystemTime)> {
-    let db = agent_database()?;
-    let m = std::fs::File::open(db.with_extension("db-wal")).or_else(|_| std::fs::File::open(&db)).ok()?.metadata().ok()?;
-    Some((m.len(), m.modified().ok()?))
-}
-
-/// Sessions updated in the last two days; old runs must not keep the pill busy forever.
-const AGENT_SESSIONS: &CStr = c"
-SELECT id, COALESCE(title, ''), directory, COALESCE(time_idle, 0), COALESCE(time_busy, 0),
-       COALESCE(idle_outcome, ''), time_updated
-FROM session_v2
-WHERE time_updated > ?1 AND (parent_id IS NULL OR parent_id = '') AND time_archived IS NULL
-ORDER BY time_updated DESC LIMIT 80";
-
-/// Tool name and state of the newest assistant message of one session, newest first. Only those two short strings
-/// leave SQLite: tool inputs and outputs can be large, and they are not needed to know what the session is doing.
-const AGENT_TOOLS: &CStr = c"
-SELECT COALESCE(json_extract(data, '$.name'), ''), COALESCE(json_extract(data, '$.state.status'), '')
-FROM session_part
-WHERE session_id = ?1 AND type = 'tool'
-  AND message_id = (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant' ORDER BY seq DESC LIMIT 1)
-ORDER BY ordinal DESC LIMIT 12";
-
-/// A whole day and a little, in milliseconds.
-const AGENT_WINDOW_MS: i64 = 2 * 86_400_000;
-/// An active session that has not written anything for this long is taken for one whose program went away.
-const AGENT_STALE_MS: i64 = 15 * 60_000;
-
-fn phase_of(name: &str, status: &str) -> Option<Phase> {
-    if status != "running" && status != "pending" {
-        return None;
-    }
-    Some(match (status, name) {
-        (_, "question") => Phase::Question,
-        ("pending", _) => Phase::Approval,
-        _ => Phase::Working,
-    })
-}
-
-#[cfg(test)]
-fn tool_phase(data: &str) -> Option<Phase> {
-    let v: Value = serde_json::from_str(data).ok()?;
-    phase_of(v.get("name").and_then(Value::as_str).unwrap_or_default(), v.pointer("/state/status").and_then(Value::as_str)?)
-}
-
-fn project_of(directory: &str) -> String {
-    directory.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().trim().to_string()
-}
-
-fn opencode_phase(db: &Db, row: &SessionRow, now_ms: i64) -> Phase {
-    if row.idle > 0 {
-        return match row.outcome.as_str() {
-            "succeeded" => Phase::Done,
-            "failed" => Phase::Failed,
-            _ => Phase::Idle,
-        };
-    }
-    if row.busy == 0 {
-        return Phase::Idle;
-    }
-    let fresh = now_ms.saturating_sub(row.updated) <= AGENT_STALE_MS;
-    // The newest assistant message is still waiting on a tool: a question or a permission prompt. A question can
-    // wait for the user much longer than the usual busy gap, so it stays waiting for as long as the session is in
-    // the recent window; a plain running tool counts only while the session is still writing.
-    if let Some(phase) = latest_tool_phase(db, &row.id) {
-        if matches!(phase, Phase::Question | Phase::Approval) || fresh {
-            return phase;
-        }
-    }
-    if fresh {
-        Phase::Working
-    } else {
-        Phase::Idle
-    }
-}
-
-struct SessionRow {
-    id: String,
-    title: String,
-    directory: String,
-    idle: i64,
-    busy: i64,
-    outcome: String,
-    updated: i64,
-}
-
-fn latest_tool_phase(db: &Db, id: &str) -> Option<Phase> {
-    let parts = db.rows_text(AGENT_TOOLS, id)?;
-    parts.iter().find_map(|row| match row.as_slice() {
-        [name, status] => phase_of(name, status),
-        _ => None,
-    })
-}
-
-/// The top-level OpenCode sessions of the last two days as agents, with what each is doing now. `None` when
-/// OpenCode's session database is not there at all.
-pub fn agents() -> Option<Vec<Agent>> {
-    let path = agent_database()?;
-    let db = Db::open(&path)?;
-    let now_ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let rows = db.rows(AGENT_SESSIONS, now_ms.saturating_sub(AGENT_WINDOW_MS))?;
-    let mut out = vec![];
-    for r in rows {
-        let Ok([id, title, directory, idle, busy, outcome, updated]) = <[String; 7]>::try_from(r) else { continue };
-        let row = SessionRow { id, title, directory, idle: idle.parse().unwrap_or(0), busy: busy.parse().unwrap_or(0), outcome, updated: updated.parse().unwrap_or(0) };
-        let project = project_of(&row.directory);
-        let clean = row.title.trim().replace(['\r', '\n'], " ");
-        let name = if clean.is_empty() {
-            if project.is_empty() {
-                "OpenCode"
-            } else {
-                &project
-            }
-        } else {
-            &clean
-        };
-        let phase = opencode_phase(&db, &row, now_ms);
-        out.push(Agent { id: row.id, title: name.to_string(), project, run: row.busy.to_string(), phase, source: Source::OpenCode });
-    }
-    Some(out)
-}
-
-/// The address that opens an OpenCode session in the desktop app.
-pub fn link(id: &str) -> Option<String> {
-    let ok = id.len() <= 256 && id.strip_prefix("ses_").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')));
-    ok.then(|| format!("opencode://session/{id}"))
-}
-
 /// The folder OpenCode keeps its state in: `%USERPROFILE%\.local\share\opencode`, unless told otherwise.
 pub fn root() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".local").join("share")))?;
@@ -175,12 +113,17 @@ pub fn root() -> Option<PathBuf> {
 }
 
 /// `OPENCODE_DB`, absolute or relative to the data folder, else `opencode.db` there.
-fn database(root: &Path) -> Option<PathBuf> {
+fn credential_database(root: &Path) -> Option<PathBuf> {
     let name = std::env::var_os("OPENCODE_DB").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("opencode.db"));
     if name.as_os_str() == ":memory:" {
         return None;
     }
     Some(if name.is_absolute() { name } else { root.join(name) })
+}
+
+/// Changes whenever OpenCode writes something: cheap enough to ask every two seconds.
+pub fn agent_stamp() -> Option<(u64, SystemTime)> {
+    database().and_then(|db| stamp(&db))
 }
 
 /// The connections of OpenCode Go (`opencode-go`) first, then its legacy alias (`opencode`), the active
@@ -190,8 +133,8 @@ SELECT integration_id, label, value FROM credential
 WHERE integration_id IN ('opencode-go', 'opencode')
 ORDER BY (integration_id = 'opencode-go') DESC, COALESCE(active, 0) DESC, time_updated DESC";
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.get(key).and_then(Value::as_str).unwrap_or_default()
+fn cred_text<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
+    v.get(key).and_then(serde_json::Value::as_str).unwrap_or_default()
 }
 
 fn push_key(keys: &mut Vec<Key>, label: &str, key: &str) {
@@ -200,8 +143,8 @@ fn push_key(keys: &mut Vec<Key>, label: &str, key: &str) {
     }
 }
 
-fn read_console(v: &Value, now_ms: i64) -> Option<Console> {
-    let token = text(v, "access");
+fn read_console(v: &serde_json::Value, now_ms: i64) -> Option<Console> {
+    let token = cred_text(v, "access");
     if token.is_empty() {
         return None;
     }
@@ -210,23 +153,24 @@ fn read_console(v: &Value, now_ms: i64) -> Option<Console> {
     // failed refresh keeps the last good numbers instead of looking like the account was removed.
     let expired = expires > 0 && expires <= now_ms;
     let meta = v.get("metadata");
-    let field = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or_default().to_string();
+    let field = |k: &str| meta.and_then(|m| m.get(k)).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
     Some(Console { token: token.to_string(), org: field("orgID"), server: field("server"), expired })
 }
 
 /// The API keys and sign-in OpenCode keeps for OpenCode Go. `None` when it has neither or is not here.
+/// Callers must only ask this when the user has explicitly switched OpenCode Go limits on.
 pub fn login() -> Option<Login> {
     let root = root()?;
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let mut out = Login::default();
     let mut alias: Vec<Key> = vec![];
-    let rows = database(&root).and_then(|p| Db::open(&p)).and_then(|db| db.rows(CREDENTIALS, 0)).unwrap_or_default();
+    let rows = credential_database(&root).and_then(|p| Db::open(&p)).and_then(|db| db.rows(CREDENTIALS, 0)).unwrap_or_default();
     for row in rows {
         let Ok([integration, label, raw]) = <[String; 3]>::try_from(row) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue };
-        match (integration.as_str(), text(&v, "type")) {
-            ("opencode-go", "key" | "api") => push_key(&mut out.keys, &label, text(&v, "key")),
-            ("opencode", "key" | "api") => push_key(&mut alias, &label, text(&v, "key")),
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        match (integration.as_str(), cred_text(&v, "type")) {
+            ("opencode-go", "key" | "api") => push_key(&mut out.keys, &label, cred_text(&v, "key")),
+            ("opencode", "key" | "api") => push_key(&mut alias, &label, cred_text(&v, "key")),
             ("opencode", "oauth") if out.console.is_none() => out.console = read_console(&v, now_ms),
             _ => {}
         }
@@ -238,11 +182,11 @@ pub fn login() -> Option<Login> {
     // Versions before OpenCode 2 kept the same logins in `auth.json`.
     if out.keys.is_empty() && out.console.is_none() {
         if let Ok(raw) = std::fs::read_to_string(root.join("auth.json")) {
-            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                 for name in ["opencode-go", "opencode"] {
                     let Some(entry) = v.get(name) else { continue };
-                    match text(entry, "type") {
-                        "api" | "key" if out.keys.is_empty() => push_key(&mut out.keys, text(entry, "label"), text(entry, "key")),
+                    match cred_text(entry, "type") {
+                        "api" | "key" if out.keys.is_empty() => push_key(&mut out.keys, cred_text(entry, "label"), cred_text(entry, "key")),
                         "oauth" if out.console.is_none() => out.console = read_console(entry, now_ms),
                         _ => {}
                     }
@@ -254,18 +198,8 @@ pub fn login() -> Option<Login> {
 }
 
 #[cfg(test)]
-mod tests {
+mod credential_tests {
     use super::*;
-
-    #[test]
-    fn tool_states_say_what_an_opencode_session_waits_for() {
-        let tool = |name: &str, status: &str| format!(r#"{{"type":"tool","name":"{name}","state":{{"status":"{status}"}}}}"#);
-        assert_eq!(tool_phase(&tool("shell", "running")), Some(Phase::Working));
-        assert_eq!(tool_phase(&tool("question", "running")), Some(Phase::Question));
-        assert_eq!(tool_phase(&tool("edit", "pending")), Some(Phase::Approval));
-        assert_eq!(tool_phase(&tool("shell", "completed")), None);
-        assert_eq!(tool_phase("not json"), None);
-    }
 
     #[test]
     fn expired_console_tokens_stay_known_as_expired() {
@@ -276,15 +210,74 @@ mod tests {
         assert!(!read_console(&entry, 500).unwrap().expired);
         assert!(read_console(&serde_json::json!({"access": ""}), 0).is_none());
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::agents::{agents, Maker, Phase};
+    const NOW: i64 = 1_800_000_000_000;
+    const MINUTE: i64 = 60_000;
+
+    fn phases(tables: &str) -> Vec<(String, String, Phase)> {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let rows = sessions(&db, tables, NOW).unwrap();
+        agents(&rows, Maker::OpenCode).into_iter().map(|a| (a.id, a.project, a.phase)).collect()
+    }
     #[test]
-    fn session_links_and_project_names_are_clean() {
-        assert_eq!(link("ses_d48a42ffaffdM1HkZdZiIhmQ6W").as_deref(), Some("opencode://session/ses_d48a42ffaffdM1HkZdZiIhmQ6W"));
-        for bad in ["", "msg_1", "ses_", "ses_a/b", "ses_a?b", &"x".repeat(300)] {
-            assert_eq!(link(bad), None, "{bad}");
+    fn a_session_says_how_it_goes() {
+        let s = |id: &str, parent: &str, busy: i64, idle: &str, outcome: &str, ago: i64| format!("('{id}', 'T', 'C:/work/{id}/', {parent}, {}, {idle}, '{outcome}', {}, NULL)", NOW - busy, NOW - ago);
+        let sessions = [
+            s("done", "NULL", 9, &(NOW - 5).to_string(), "succeeded", 5),
+            s("works", "NULL", 5, &(NOW - 9).to_string(), "succeeded", 5),
+            s("asks", "NULL", 5, "NULL", "", 5),
+            s("crashed", "NULL", 5, "NULL", "", 800 * MINUTE),
+            s("stopped", "NULL", 9, &(NOW - 5).to_string(), "interrupted", 5),
+            s("helper", "'works'", 5, "NULL", "", 5),
+            s("old", "NULL", 5, "NULL", "", 3000 * MINUTE),
+        ];
+        let part = |of: &str, status: &str| format!("('{of}', 'tool', '{{\"name\":\"question\",\"state\":{{\"status\":\"{status}\"}}}}')");
+        let tables = format!(
+            "session_v2(id, title, directory, parent_id, time_busy, time_idle, idle_outcome, time_updated, time_archived) AS (VALUES {}),
+             session_part(session_id, type, data) AS (VALUES {}, {}),",
+            sessions.join(","),
+            part("asks", "running"),
+            part("works", "completed")
+        );
+        let want = [("done", Phase::Done), ("works", Phase::Working), ("asks", Phase::Question), ("crashed", Phase::Idle), ("stopped", Phase::Idle)];
+        assert_eq!(phases(&tables), want.map(|(id, p)| (id.to_string(), id.to_string(), p)));
+    }
+    #[test]
+    fn older_ones_are_known_by_their_last_message() {
+        // What the last message says, what its last part does, and how long ago that was.
+        let of = |message: &str, part: &str, ago: i64| {
+            let at = NOW - ago * MINUTE;
+            let tables = format!(
+                "session(id, title, directory, parent_id, time_updated, time_archived) AS (VALUES ('a', '', 'C:\\work', NULL, {at}, NULL)),
+                 message(id, session_id, time_created, data) AS (VALUES ('m1', 'a', 1, '{{\"time\":{{\"completed\":1}}}}'), ('m2', 'a', 2, '{message}')),
+                 part(message_id, time_updated, data) AS (VALUES ('m2', {at}, '{part}')),"
+            );
+            phases(&tables)[0].2
+        };
+        let question = r#"{"type":"tool","tool":"question","state":{"status":"running"}}"#;
+        for (message, part, ago, phase) in [
+            (r#"{"role":"user"}"#, "{}", 1, Phase::Working),
+            (r#"{"role":"assistant","time":{}}"#, "{}", 1, Phase::Working),
+            (r#"{"role":"assistant","time":{}}"#, "{}", 31, Phase::Idle),
+            (r#"{"role":"assistant","time":{}}"#, question, 31, Phase::Question),
+            (r#"{"role":"assistant","time":{}}"#, question, 800, Phase::Idle),
+            (r#"{"role":"assistant","time":{"completed":5},"finish":"tool-calls"}"#, "{}", 1, Phase::Working),
+            (r#"{"role":"assistant","time":{"completed":5},"finish":"stop"}"#, "{}", 31, Phase::Done),
+            (r#"{"role":"assistant","time":{"completed":5},"error":{"name":"MessageAbortedError"}}"#, "{}", 1, Phase::Idle),
+            (r#"{"role":"assistant","time":{"completed":5},"error":{"name":"APIError"}}"#, "{}", 1, Phase::Failed),
+        ] {
+            assert_eq!(of(message, part, ago), phase, "{message} {part} {ago}");
         }
-        assert_eq!(project_of(r"D:\DEV\smooth launcher\"), "smooth launcher");
-        assert_eq!(project_of("D:/DEV/smooth launcher"), "smooth launcher");
-        assert_eq!(project_of(""), "");
+    }
+    #[test]
+    fn a_database_of_another_kind_is_none() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        assert!(sessions(&db, "", NOW).is_none());
+        assert_eq!([link("OpenCode", "ses_a b"), link("OpenChamber", "ses_a")], ["opencode://session/ses_a%20b", "openchamber://session/ses_a?host=local"]);
     }
 }

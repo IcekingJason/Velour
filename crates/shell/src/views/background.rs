@@ -2,7 +2,7 @@
 //! on the bar and never joins the centred floating panels of quick settings. Its *Pin icons* button opens a second
 //! page of the same panel listing which icons stay on the bar, so the main grid stays compact.
 use super::bar::{load_color, load_track, percent};
-use super::quick::{toggle_pin, tray_icon, tray_label};
+use super::quick::{toggle_hidden, toggle_pin, tray_icon, tray_label};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui) {
     let bw = (ui.p.measure(pin, 13.0, 600) + 40.0).min(126.0);
     let head = a.cut_top(HEAD);
     let label_w = (head.w - bw - 6.0).max(0.0);
-    ui.text(tr("In the background"), rect(head.x, head.y, label_w, head.h), 13.0, 600, c.dim);
+    ui.text(tr("Tray icons"), rect(head.x, head.y, label_w, head.h), 13.0, 600, c.dim);
     let right = rect(head.right() - bw, head.y - 3.0, bw, head.h + 6.0);
     ui.button(right, Some(g::PIN), pin, Kind::Quiet, Act::BackgroundPins(true));
     a.cut_top(4.0);
@@ -102,13 +102,23 @@ pub fn body(ui: &mut Ui) {
             let key = st.tray[i].pin_key.clone();
             let label = tray_label(st, i);
             let on = st.cfg.bar.tray_pins.contains(&key);
+            let hidden = st.cfg.bar.tray_hidden.contains(&key);
             ui.p.fill(r, 13.0, c.card);
-            ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
             let mut row = r.inset(12.0, 0.0);
+            if hidden {
+                let label = tr("Show again");
+                let w = ui.p.measure(label, 13.0, 600) + 24.0;
+                ui.button(row.cut_right(w).center(w, 28.0), None, label, Kind::Normal, toggle_hidden(key.clone()));
+                row.cut_right(8.0);
+            } else {
+                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key.clone()));
+                row.cut_right(50.0);
+                ui.icon_button(row.cut_right(28.0).center(28.0, 28.0), g::HIDE, tr("Hide this icon"), toggle_hidden(key)).tip = Some(tr("Hide this icon").into());
+                row.cut_right(6.0);
+            }
             ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
             row.cut_left(10.0);
-            row.cut_right(54.0);
-            ui.text(&label, row, 13.0, 500, c.text);
+            ui.text(&label, row, 13.0, 500, if hidden { c.dim } else { c.text });
         }
         return;
     }

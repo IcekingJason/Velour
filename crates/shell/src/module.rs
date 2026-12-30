@@ -1,37 +1,15 @@
-//! Plug-in panels, the PowerShell panel, and what the quick-launch tiles do to the settings.
+//! Plug-in panels and the PowerShell panel.
 use crate::acts::At;
 use crate::app::App;
 use crate::jobs;
 use crate::plugins::{self, Plugin};
 use crate::state::*;
 use crate::views::topic;
-use smooth_core::config::{StartPin, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::plug::{Panel, Request, Status};
 
 impl App {
-    /// Makes this order of the quick-launch tiles the settings'.
-    pub fn save_tiles(&mut self, tiles: Vec<Tile>) {
-        let pins: Vec<StartPin> = tiles.into_iter().map(StartPin::Tile).collect();
-        self.set(|c| c.bar.start_pins = Some(pins));
-        self.dirty |= topic::SEARCH | topic::VIEW;
-        self.prefetch_favicons();
-    }
-
-    /// Finishes a Start tile drag once its settling animation is over: saves the dropped order, or leaves the
-    /// settings alone after a cancel, and puts the ordinary painted grid back.
-    pub fn finish_tile_drag(&mut self) {
-        if let Some(d) = self.st.tile_drag.take() {
-            if d.settling && !d.cancel {
-                if let Some(result) = d.result {
-                    self.save_tiles(result);
-                }
-            }
-            self.dirty |= topic::SEARCH | topic::VIEW;
-        }
-    }
-
     /// Opens a module from what was typed in Start: `rest` is what followed the trigger word.
     pub fn open_module(&mut self, plugin: &'static Plugin, rest: String) {
         let monitor = self.shown.panel.as_ref().map(|p| p.monitor).filter(|m| self.screen(*m).is_some()).or_else(|| Some(self.here()));
