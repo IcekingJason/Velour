@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.1-alpha.3
+
+### Fixed
+
+- Start's letter index and its backdrop now receive clicks instead of passing through to the app list below; the chrome
+  is hit-tested above the scrolled body.
+
 ## 0.7.1-alpha.2
 
 ### Fixed

@@ -1053,15 +1053,11 @@ impl Page {
         self.wave.is_some()
     }
 
-    /// What is at a point of the page. Later spots lie on top of earlier ones.
+    /// What is at a point of the page. Later spots lie on top of earlier ones; the chrome sits above the scrolled part,
+    /// so an overlay there (Start's letter index) takes the click instead of the list behind it.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
-        for (b, place) in [(&self.body, Place::Body as fn(usize) -> Place), (&self.day, Place::Day)] {
-            if let Some(b) = b.as_ref().filter(|b| b.area.contains(x, y)) {
-                let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-                return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(place);
-            }
-        }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        let parts = [(self.body.as_ref().map(|b| (b.area, &b.out, b.scroll)), Place::Body as fn(usize) -> Place), (self.day.as_ref().map(|b| (b.area, &b.out, b.scroll)), Place::Day)];
+        hit_spots(&self.out, &parts, x, y)
     }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
@@ -1435,9 +1431,48 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
     (a.w - r.w).abs() <= 1.0 && dx.min(dy) < 1.0 && dx.hypot(dy) < r.w.max(r.h) * 1.6
 }
 
+/// Topmost spot at a page point: chrome above the scrolled parts, later spots above earlier ones.
+fn hit_spots(chrome: &Out, parts: &[(Option<(Rect, &Out, f32)>, fn(usize) -> Place); 2], x: f32, y: f32) -> Option<Place> {
+    if let Some(i) = chrome.spots.iter().rposition(|s| s.r.contains(x, y)) {
+        return Some(Place::Chrome(i));
+    }
+    for (part, place) in parts {
+        let Some((area, out, scroll)) = part.filter(|(area, ..)| area.contains(x, y)) else { continue };
+        let (bx, by) = (x - area.x, y - area.y + scroll);
+        if let Some(i) = out.spots.iter().rposition(|s| s.r.contains(bx, by)) {
+            return Some(place(i));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chrome_over_a_scrolled_part_takes_the_click_first() {
+        let spot = |r: Rect| Spot {
+            r,
+            act: crate::state::Act::None,
+            alt: crate::state::Act::None,
+            label: String::new(),
+            detail: String::new(),
+            role: crate::ui::Role::Button,
+            glow: None,
+            value: 0.0,
+            tip: None,
+            drag: None,
+            take: None,
+            pic: None,
+        };
+        let (mut chrome, mut body) = (Out::default(), Out::default());
+        body.spots.push(spot(rect(0.0, 0.0, 100.0, 100.0)));
+        chrome.spots.push(spot(rect(10.0, 10.0, 60.0, 60.0)));
+        let parts = [(Some((rect(0.0, 0.0, 100.0, 100.0), &body, 0.0)), Place::Body as fn(usize) -> Place), (None, Place::Day)];
+        assert_eq!(hit_spots(&chrome, &parts, 20.0, 20.0), Some(Place::Chrome(0)), "the letter index above the list");
+        assert_eq!(hit_spots(&chrome, &parts, 90.0, 90.0), Some(Place::Body(0)), "the list where no overlay covers it");
+        assert_eq!(hit_spots(&chrome, &parts, 120.0, 120.0), None);
+    }
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));
