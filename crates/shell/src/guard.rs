@@ -117,13 +117,23 @@ pub fn alone() -> bool {
         ours
     }
 }
-/// Wait for a process to end, but not for longer than that.
+/// Wait for a process to end, but not for longer than that. A copy that runs with higher rights cannot be opened for
+/// waiting from here, so fall back to the process list: that needs no handle and still says when it is gone.
 pub fn ended(pid: u32, time: Duration) -> bool {
-    unsafe {
-        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return true };
-        let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
-        let _ = CloseHandle(p);
-        gone
+    let since = Instant::now();
+    loop {
+        if let Ok(p) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+            let gone = unsafe { WaitForSingleObject(p, 0) == WAIT_OBJECT_0 };
+            let _ = unsafe { CloseHandle(p) };
+            if gone || since.elapsed() >= time {
+                return gone;
+            }
+        } else if !util::process_alive(pid) {
+            return true;
+        } else if since.elapsed() >= time {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

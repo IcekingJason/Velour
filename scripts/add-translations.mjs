@@ -270,6 +270,14 @@ const NEW_TEXTS = [
     zhCn: '保留最近 50 条应用过的结果，并在搜索页显示最近 6 条',
     zhTw: '保留最近 50 筆套用過的結果，並在搜尋頁顯示最近 6 筆',
   },
+  // Optional high-priority autostart: ordinary Run entry or a logon task with higher priority (no admin rights).
+  { en: 'Standard', zhCn: '标准', zhTw: '標準' },
+  { en: 'High priority', zhCn: '高优先级', zhTw: '高優先級' },
+  {
+    en: 'Starts early with higher process priority',
+    zhCn: '通过登录任务提前启动并提高进程优先级',
+    zhTw: '透過登入工作提前啟動並提高處理程序優先級',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

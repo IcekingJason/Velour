@@ -561,7 +561,16 @@ fn general(l: &mut List) {
     if !st.installed {
         l.button(tr("Install Velour"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
     }
-    l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+    let now = st.autostart;
+    l.choose(
+        tr("Start with Windows"),
+        tr("Starts early with higher process priority"),
+        &[
+            (tr("Off").to_string(), now == smooth_platform::startup::Mode::Off, Act::Autostart(smooth_platform::startup::Mode::Off)),
+            (tr("Standard").to_string(), now == smooth_platform::startup::Mode::Standard, Act::Autostart(smooth_platform::startup::Mode::Standard)),
+            (tr("High priority").to_string(), now == smooth_platform::startup::Mode::High, Act::Autostart(smooth_platform::startup::Mode::High)),
+        ],
+    );
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
     stand_ins(l);

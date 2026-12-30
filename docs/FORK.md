@@ -1,7 +1,7 @@
 # This fork: Velour, shaped for speed
 
 This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.1-alpha.3`.
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.1-alpha.4`.
 It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
@@ -711,8 +711,18 @@ on the same machine. Budgets, method and the comparison: [PERFORMANCE.md](PERFOR
 
 ## Notes
 
+- **Starting with Windows**: `crates/platform/src/startup.rs` and `crates/shell/src/install.rs` offer three choices in
+  *Settings → General → Windows*: **Off**, **Standard** (the per-user `HKCU\...\Run` entry) and **High priority** (a
+  per-user Task Scheduler logon task `Velour Autostart` with `Priority` 4, no delay, no battery/idle/execution limits,
+  `MultipleInstancesPolicy=IgnoreNew`, running `velour.exe --startup-high`). The high-priority start calls
+  `SetPriorityClass(HIGH_PRIORITY_CLASS)`; it keeps the user's ordinary non-elevated token, so no administrator rights
+  are needed and started programs keep normal rights. No Windows service is installed, because the bar must run in the
+  signed-in user's interactive session. Switching mode, installing and uninstalling keep both mechanisms in step and
+  remove the other one; a Run or task target that disappeared is repaired at the next manual start. Command line:
+  `velour --autostart [off|standard|high]`, `velour --start`, `velour --quit`, `velour --restart` (`--quit` and
+  `--restart` also wait for a copy with higher rights through the process list when `OpenProcess` is refused).
 - Updates look at `IcekingJason/Velour` (`crates/core/src/release.rs`), not upstream, so upstream releases are never
-  installed over this fork. Pre-release tags such as `v0.7.1-alpha.3` are published as GitHub pre-releases and are
+  installed over this fork. Pre-release tags such as `v0.7.1-alpha.4` are published as GitHub pre-releases and are
   ignored by the in-app updater, which only follows the latest full release.
 - The fork's first batch has new interface texts translated into Simplified and Traditional Chinese; the other
   language files carry the English text as a placeholder so that every catalogue stays complete (the tests check it).

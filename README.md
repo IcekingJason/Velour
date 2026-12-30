@@ -14,7 +14,7 @@
 Velour takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7.1-alpha.3, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.7.1-alpha.4, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `velour --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does

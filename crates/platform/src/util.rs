@@ -611,6 +611,26 @@ pub fn started(pid: u32) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
     }
 }
+/// Whether that process number is still in the process list. Works without opening the process, so it also answers for
+/// a copy that runs with higher rights than this one.
+pub fn process_alive(pid: u32) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return true };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        let mut alive = false;
+        while more {
+            if e.th32ProcessID == pid {
+                alive = true;
+                break;
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        alive
+    }
+}
 /// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
 /// has windows of its own.
 pub fn ancestry(pid: u32) -> Vec<u32> {
@@ -674,7 +694,7 @@ pub fn account_picture() -> Option<String> {
     ["Image192", "Image208", "Image240", "Image448", "Image96"].into_iter().filter_map(|n| reg_text(HKEY_LOCAL_MACHINE, &key, n)).find(|p| Path::new(p).is_file())
 }
 /// The number of the account, the way the registry writes it.
-fn own_sid() -> Option<String> {
+pub fn own_sid() -> Option<String> {
     use windows::Win32::Security::*;
     unsafe {
         let mut t = HANDLE::default();

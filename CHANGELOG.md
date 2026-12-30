@@ -3,6 +3,32 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.1-alpha.4
+
+### New
+
+- **Start with Windows, now optional at high priority**: *Settings → General → Windows* offers **Off**, **Standard** and
+  **High priority** instead of a single switch. Standard keeps the per-user `Run` entry. High priority registers a
+  per-user Task Scheduler logon task (`Velour Autostart`) with a high scheduling priority, no delay and no battery,
+  idle or execution-limit restrictions; it starts `velour.exe --startup-high`, which raises the process priority class
+  to High. It runs with the user's ordinary rights, so no administrator rights are needed and programs started from
+  Velour keep the user's normal rights. Switching to Standard/Off or uninstalling removes both the task and the `Run`
+  entry. No Windows service is installed: Velour is a desktop shell and must run in the signed-in user's session.
+- **Command line for autostart and lifecycle**: `velour --autostart` prints the mode and
+  `velour --autostart off|standard|high` chooses it; `--start` is the explicit plain start, `--quit` stops the running
+  copy and `--restart` stops and starts it again.
+
+### Fixed
+
+- **The Windows taskbar no longer flashes when minimizing an application**: minimized windows make Explorer's hidden
+  auto-hide taskbar slide in and fade its opacity up from zero. Hidden Explorer taskbars now also get an empty window
+  region, so they stay invisible and click-through through that animation; the region is removed when the taskbar is
+  given back.
+- **Stopping or updating a high-priority copy**: `--quit`, `--restart`, install and update wait for a running copy that
+  has higher rights too, using the process list when Windows refuses to open it for waiting.
+- Autostart install, migration, repair and uninstall now handle both the ordinary `Run` entry and the high-priority
+  Task Scheduler task.
+
 ## 0.7.1-alpha.3
 
 ### Fixed

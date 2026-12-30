@@ -1118,3 +1118,6 @@ Check the connection or choose another town = Check the connection or choose ano
 Left: = Left:
 Off. Turn on to read the OpenCode key kept on this PC = Off. Turn on to read the OpenCode key kept on this PC
 Pill idle = Pill idle
+Standard = Standard
+High priority = High priority
+Starts early with higher process priority = Starts early with higher process priority

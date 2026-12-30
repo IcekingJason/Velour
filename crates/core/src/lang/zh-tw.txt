@@ -1118,3 +1118,6 @@ Check the connection or choose another town = 檢查網路連線或更換城市
 Left: = Left:
 Off. Turn on to read the OpenCode key kept on this PC = Off. Turn on to read the OpenCode key kept on this PC
 Pill idle = 膠囊待機
+Standard = 標準
+High priority = 高優先級
+Starts early with higher process priority = 透過登入工作提前啟動並提高處理程序優先級

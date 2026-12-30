@@ -58,6 +58,8 @@ pub fn draw(ui: &mut Ui, step: u8) {
         _ => {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
+            let startup_on = st.autostart != smooth_platform::startup::Mode::Off;
+            let startup_toggle = if startup_on { smooth_platform::startup::Mode::Off } else { smooth_platform::startup::Mode::Standard };
             type Row<'a> = (&'a str, &'a str, bool, Act);
             let rows: [Row; 3] = [
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
@@ -65,7 +67,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
-                (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
+                (tr("Start with Windows"), tr("Be there right after signing in"), startup_on, Act::Autostart(startup_toggle)),
             ];
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);

@@ -499,7 +499,7 @@ pub enum Act {
     /// The weather is to be that of where the computer is.
     Here,
     Set(Change),
-    Autostart(bool),
+    Autostart(os::startup::Mode),
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
@@ -980,7 +980,7 @@ pub struct State {
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
     pub claude_ready: bool,
-    pub autostart: bool,
+    pub autostart: os::startup::Mode,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -1186,7 +1186,7 @@ impl State {
             size: None,
             told_on: None,
             claude_ready: false,
-            autostart: false,
+            autostart: os::startup::Mode::Off,
             installed: false,
             settings_at: (0.0, 0.0),
         }

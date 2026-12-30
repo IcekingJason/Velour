@@ -27,17 +27,24 @@ mod views;
 mod win;
 
 use smooth_platform::{taskbar, util};
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "velour [option]
   (nothing)     start, or open the settings of the running copy
+  --start       same as no option
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
-  --quit        end the running copy
+  --quit        end the running copy (also one started with high priority)
+  --restart     end the running copy, then start it again
+  --autostart [off|standard|high]  show or choose how Velour starts with Windows
+  --startup-high  start with high process priority (used by the high-priority logon task)
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
-  --uninstall   remove that copy
+  --uninstall   remove that copy, including its autostart task
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -47,7 +54,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--autostart") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -60,7 +67,12 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--start" => run(false),
+        "--try" => run(true),
+        "--startup-high" => {
+            smooth_platform::startup::high_priority();
+            run(false);
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -77,6 +89,33 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
+        "--restart" => {
+            if let Some(pid) = win::call(win::Call::Quit) {
+                guard::ended(pid, Duration::from_secs(10));
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                let spawn = |flags: u32| {
+                    Command::new(&exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn()
+                };
+                let _ = spawn(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0);
+            }
+        }
+        "--autostart" => match arg(1) {
+            "" => println!("{}", install::autostart().as_str()),
+            mode => match smooth_platform::startup::Mode::parse(mode) {
+                Some(mode) => {
+                    if let Err(e) = install::set_autostart_mode(mode) {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                    println!("{}", install::autostart().as_str());
+                }
+                None => {
+                    eprintln!("unknown autostart mode: {mode} (use off, standard or high)");
+                    std::process::exit(2);
+                }
+            },
+        },
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),

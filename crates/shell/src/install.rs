@@ -4,6 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::{pair, tr};
 use smooth_core::store::write_atomic;
 use smooth_core::{APP, LEGACY_APP};
+use smooth_platform::startup::{self, Mode};
 use smooth_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
@@ -41,9 +42,16 @@ fn starts(entry: &str) -> bool {
     let there = |p: &str| Path::new(p).is_file();
     there(&smooth_core::removal::split(entry, there).0)
 }
-pub fn autostart() -> bool {
+pub fn autostart() -> Mode {
+    if startup::task_installed() && startup::task_path().is_some_and(|p| p.is_file()) {
+        return Mode::High;
+    }
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
+    if !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e)) {
+        Mode::Standard
+    } else {
+        Mode::Off
+    }
 }
 /// The copy that was to start with Windows is gone or lies elsewhere now: then it is this one. Another copy that is
 /// still there was chosen, and stays.
@@ -51,14 +59,31 @@ pub fn mend_autostart() {
     if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
         let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
     }
+    if startup::task_installed() && startup::task_path().is_none_or(|p| !p.is_file()) {
+        let _ = startup::set_task(&exe());
+    }
 }
-pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
-    } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
+/// Choose how Velour starts with Windows. Off and Standard leave no scheduled task behind; High uses a logon task
+/// with a high scheduling and process priority and removes the ordinary Run entry so the program is not started twice.
+pub fn set_autostart_mode(mode: Mode) -> Done {
+    match mode {
+        Mode::Off => {
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            startup::remove_task()
+        }
+        Mode::Standard => {
+            startup::remove_task()?;
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        }
+        Mode::High => {
+            // Do this before touching Run: if Task Scheduler refuses the task, the previous choice stays.
+            startup::set_task(&exe())?;
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            Ok(())
+        }
     }
 }
 
@@ -82,7 +107,7 @@ pub fn migrate() {
     let had_old = util::reg_text(HKEY_CURRENT_USER, RUN, LEGACY_APP);
     if had_old.is_some() {
         let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, LEGACY_APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-        if !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_none() {
+        if !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_none() && !startup::task_installed() {
             let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
         }
         util::reg_delete(HKEY_CURRENT_USER, RUN, LEGACY_APP);
@@ -172,6 +197,9 @@ pub fn install() -> Done {
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
+        if startup::task_installed() {
+            startup::set_task(&to)?;
+        }
         let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
         let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
         spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map_err(wrong)?;
@@ -207,7 +235,7 @@ pub fn uninstall() -> Done {
             let _ = std::fs::remove_file(f);
         }
     }
-    set_autostart(false)?;
+    let _ = set_autostart_mode(Mode::Off);
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, &remove_key());

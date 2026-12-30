@@ -186,6 +186,7 @@ fn clear(h: HWND) {
                 return;
             }
         } else if layered && alpha(h) == Some(0) {
+            clear_region(h);
             return;
         }
         if !layered {
@@ -193,6 +194,25 @@ fn clear(h: HWND) {
         }
         if SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA).is_err() {
             solid(h);
+            return;
+        }
+        clear_region(h);
+    }
+}
+/// An empty window region keeps every pixel of a window out of sight and out of the mouse's way, even while Explorer's
+/// own auto-hide animation sets its opacity above zero (which it does when a window is minimised). The window itself
+/// stays shown, as keyboard layout tools need it to be.
+fn clear_region(h: HWND) {
+    unsafe {
+        let probe = CreateRectRgn(0, 0, 0, 0);
+        let kind = GetWindowRgn(h, probe);
+        let _ = DeleteObject(probe.into());
+        if kind.0 == NULLREGION.0 {
+            return;
+        }
+        let empty = CreateRectRgn(0, 0, 0, 0);
+        if SetWindowRgn(h, Some(empty), false) == 0 {
+            let _ = DeleteObject(empty.into());
         }
     }
 }
@@ -230,6 +250,7 @@ fn solid(h: HWND) {
             return;
         }
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetWindowRgn(h, None, true);
         if was == WAS_PLAIN {
             SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as isize));
         }
@@ -498,13 +519,21 @@ mod tests {
                 let h = CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
                 let before = GetWindowLongPtrW(h, GWL_EXSTYLE);
                 // Twice changes nothing, and does not forget what it was like.
+                let region = |h| {
+                    let r = CreateRectRgn(0, 0, 1, 1);
+                    let kind = GetWindowRgn(h, r);
+                    let _ = DeleteObject(r.into());
+                    kind
+                };
                 for _ in 0..2 {
                     clear(h);
                     assert_eq!(alpha(h), Some(0));
+                    assert_eq!(region(h), NULLREGION);
                 }
                 solid(h);
                 assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE), before);
                 assert!(alpha(h).is_none_or(|a| a == 255) && GetPropW(h, CLEAR).is_invalid());
+                assert_ne!(region(h), NULLREGION);
                 DestroyWindow(h).unwrap();
             }
         }

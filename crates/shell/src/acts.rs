@@ -889,8 +889,8 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Act::Autostart(on) => {
-                if let Err(e) = crate::install::set_autostart(on) {
+            Act::Autostart(mode) => {
+                if let Err(e) = crate::install::set_autostart_mode(mode) {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();

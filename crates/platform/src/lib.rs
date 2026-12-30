@@ -40,6 +40,7 @@ pub mod powershell;
 pub mod privacy;
 pub mod profile;
 pub mod sqlite;
+pub mod startup;
 pub mod stats;
 pub mod taskbar;
 pub mod tray;
