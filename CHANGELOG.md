@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.1-alpha.2
+
+### Fixed
+
+- Start tile labels now actually wrap long app names onto two lines inside the fixed label box; the alpha.1 box was too
+  short for DWrite's second line and still showed a single ellipsized line.
+
 ## 0.7.1-alpha.1
 
 ### Synced with upstream 0.7.1
