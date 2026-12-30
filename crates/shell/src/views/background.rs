@@ -5,6 +5,7 @@ use super::bar::{load_color, load_track, percent};
 use super::quick::{toggle_hidden, toggle_pin, tray_icon, tray_label};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -57,9 +58,11 @@ pub fn draw(ui: &mut Ui) {
     let pin = tr("Pin icons");
     let bw = (ui.p.measure(pin, 13.0, 600) + 40.0).min(126.0);
     let head = a.cut_top(HEAD);
-    let label_w = (head.w - bw - 6.0).max(0.0);
+    let task = rect(head.right() - 30.0, head.y + 1.0, 30.0, 28.0);
+    ui.icon_button(task, g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
+    let right = rect(task.x - bw - 2.0, head.y - 3.0, bw, head.h + 6.0);
+    let label_w = (right.x - head.x - 6.0).max(0.0);
     ui.text(tr("Tray icons"), rect(head.x, head.y, label_w, head.h), 13.0, 600, c.dim);
-    let right = rect(head.right() - bw, head.y - 3.0, bw, head.h + 6.0);
     ui.button(right, Some(g::PIN), pin, Kind::Quiet, Act::BackgroundPins(true));
     a.cut_top(4.0);
     let foot = a.cut_bottom(FOOT);
@@ -71,8 +74,8 @@ pub fn draw(ui: &mut Ui) {
     rings(ui, foot);
 }
 
-/// CPU, GPU, memory and the C: drive as four small rings, at a glance.
-fn rings(ui: &Ui, r: Rect) {
+/// CPU, GPU, memory and the C: drive as four small rings, at a glance. Each opens its performance module.
+fn rings(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
     let (mem, disk) = {
@@ -82,13 +85,20 @@ fn rings(ui: &Ui, r: Rect) {
         let disk = d.map_or(0.0, |d| if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 });
         (mem, disk)
     };
-    let items = [("CPU", st.stats.cpu), ("GPU", st.stats.gpu), ("RAM", mem), ("C:", disk)];
-    for ((label, v), cell) in items.into_iter().zip(r.inset(0.0, 8.0).columns(4, 0.0)) {
+    let items = [
+        (tr("Processor"), "CPU", st.stats.cpu, Island::Cpu),
+        (tr("Graphics card"), "GPU", st.stats.gpu, Island::Gpu),
+        (tr("Memory"), "RAM", mem, Island::Memory),
+        (tr("Disks"), "C:", disk, Island::Disk),
+    ];
+    for ((name, label, v, island), cell) in items.into_iter().zip(r.inset(0.0, 8.0).columns(4, 0.0)) {
         let v = v.clamp(0.0, 1.0);
         let ring = rect(cell.cx() - 17.0, cell.y, 34.0, 34.0);
         ui.p.ring(ring.cx(), ring.cy(), 15.2, 3.0, v, load_color(&c, v), load_track(&c, v));
         ui.center(&percent(v), ring, 9.0, 600, c.text);
         ui.center(label, rect(cell.x, ring.bottom() + 2.0, cell.w, 14.0), 10.5, 600, c.dim);
+        let s = ui.spot(cell, name, 9.0, Act::Module(island));
+        s.detail = percent(v);
     }
 }
 
@@ -172,5 +182,21 @@ mod tests {
         let cells: Vec<Rect> = rect(0.0, 0.0, W - 2.0 * PAD, CELL).columns(COLS, 0.0).into_iter().collect();
         assert_eq!(cells.len(), 6);
         assert!((cells[0].w - (W - 2.0 * PAD) / 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rings_open_their_module_and_the_panel_has_task_manager() {
+        use crate::ui::tests::Easel;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.stats = smooth_platform::stats::Stats { cpu: 0.25, gpu: 0.4, mem_used: 4, mem_total: 16, ..Default::default() };
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, keyboard: None };
+        let (w, h) = size(&st, ctx);
+        let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui));
+        for island in [Island::Cpu, Island::Gpu, Island::Memory, Island::Disk] {
+            assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Module(i) if *i == island)), "{island:?}");
+        }
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u.ends_with("taskmgr.exe"))), "Task Manager button");
     }
 }

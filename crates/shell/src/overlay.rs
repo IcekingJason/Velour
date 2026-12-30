@@ -1638,6 +1638,11 @@ mod tests {
             // The background apps panel is independent of floating panels and never centred with them.
             assert_eq!(panel_owner(&What::Background), None);
             assert_eq!(grows_from(&st, &What::Background), None);
+            // A performance module opened from the tray panel uses that panel's anchor, not its own island.
+            for i in [Island::Cpu, Island::Gpu, Island::Memory, Island::Disk] {
+                assert_eq!(panel_owner(&What::Module(i)), None);
+                assert_eq!(grows_from(&st, &What::Module(i)), None);
+            }
             assert_eq!(panel_owner(&What::Calendar), None, "the calendar is a standalone popover above the date");
             assert_eq!(grows_from(&st, &What::Calendar), None);
             for what in [What::Quick(Quick::Main), What::Weather] {

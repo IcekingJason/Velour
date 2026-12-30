@@ -131,6 +131,10 @@ impl App {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
+            Act::Module(island) => {
+                let from = self.shown.panel.as_ref().map(|p| p.from);
+                self.open(What::Module(island), Some(at.monitor), from);
+            }
             Act::OpenHome(t) => {
                 self.st.tab = t;
                 self.open(What::Home, Some(at.monitor), None);
@@ -261,11 +265,8 @@ impl App {
                     }
                     StartJump::Other => {
                         self.st.start_page = StartPage::Apps;
-                        if let Some(l) = self.st.apps.iter().find_map(|a| {
-                            let c = a.name.chars().next()?;
-                            (c.is_alphabetic() && (c as u32) >= 0x2E80).then_some(c)
-                        }) {
-                            self.go_to_letter(at.monitor, l, true);
+                        if let Some(label) = crate::views::start::first_other(&self.st) {
+                            self.go_to_section(at.monitor, &label, true);
                         }
                     }
                 }

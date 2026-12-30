@@ -53,6 +53,8 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
+    /// A performance module panel opened from the tray icons panel, in the place where that panel opens.
+    Module(Island),
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -318,6 +320,8 @@ pub enum Act {
     TouchKeyboard,
     /// Switch the background apps panel between its icon grid and the pin-list page.
     BackgroundPins(bool),
+    /// Open a performance module panel from the tray icons panel, at that panel's place.
+    Module(Island),
     /// Switch the window Velour came from to this keyboard layout / input method (HKL).
     InputLayout(isize),
     /// Turn the IME conversion mode on (native input) or off (plain letters).

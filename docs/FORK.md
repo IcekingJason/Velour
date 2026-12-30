@@ -1,7 +1,7 @@
 # This fork: Velour, shaped for speed
 
 This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.1-alpha.4`.
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.2`.
 It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
@@ -516,7 +516,11 @@ minute while the island is on the bar and every ten without it. Existing configs
   once in the layout old versions always had, then respects a later switch-off. It toggles `What::Background`, a small 288 px panel (`views/background.rs`) showing the available
   notification-area icons, a *Pin icons* button that opens the *Show on the bar* pin list as a second page of the same
   panel (`State::tray_pins_open`; the old `Quick::Tray` page is gone, and *Settings → Bar → Islands → Tray icons →
-  Choose* opens this panel too) and the four device rings at the foot.
+  Choose* opens this panel too), a Task Manager button in its header, and the four device rings at the foot (CPU, GPU,
+  RAM and C:). While this panel is open `needs_stats` in `app.rs` keeps the sampler running even without a metering island
+  on the bar and requests disk and GPU readings for the rings; clicking a ring opens its performance module as
+  `What::Module(island)`, which has no owner island and reuses the tray panel's anchor (`Panel::from`) so it opens in the
+  same place as the tray icons panel. The module panels themselves already carry a Task Manager button in their headers.
   `panel_owner(What::Background)` is `None`, so the panel is anchored above its button (`layout::above`) and never goes
   through `centered_popover`, even with `floating_center` on. The old background icon grid was removed from `Quick::Main`; overflow `+N` on the bar and
   `Win+B` (`Key::Tray`) open the new panel (`input.rs` `focus_tray`). Its button icon is `Drawn::Tray`, a filled

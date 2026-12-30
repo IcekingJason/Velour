@@ -3,7 +3,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, Painter, TextStyle};
-use smooth_core::applist::{self, Row};
+use smooth_core::applist;
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::AppsAs;
 use smooth_core::i18n::tr;
@@ -58,10 +58,127 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
+/// A heading of All apps, named and ordered by Windows' own Start collation for the interface language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Heading {
+    /// Shown above its section, e.g. `A`, `#`, `拼音W`, `あ`, `漢字`.
+    label: String,
+    /// Windows' grouping label; the part before `/` is shown for aliases such as `漢字/汉字`.
+    raw: String,
+    /// Position in Windows' character groupings.
+    order: usize,
+}
+
+fn fallback_order(raw: &str) -> usize {
+    match raw.chars().next() {
+        Some('#') => 0,
+        Some(c) if c.is_ascii_uppercase() && raw.chars().count() == 1 => 1 + (c as usize - 'A' as usize),
+        Some(c) => 1000 + c as usize,
+        None => usize::MAX,
+    }
+}
+
+/// Which section an app or folder belongs to, using Windows' grouping for `lang` (`zh-CN`, `en-US`, …).
+fn heading_in(name: &str, lang: &str) -> Heading {
+    let first = name.trim_start().chars().next();
+    let raw = match first {
+        None => "#".to_string(),
+        Some(c) if c.is_ascii() => {
+            if c.is_ascii_alphabetic() {
+                c.to_ascii_uppercase().to_string()
+            } else {
+                "#".into()
+            }
+        }
+        Some(c) => smooth_platform::util::character_group(c, lang).filter(|s| !s.is_empty()).unwrap_or_else(|| {
+            if c.is_alphabetic() {
+                c.to_uppercase().next().unwrap_or(c).to_string()
+            } else {
+                "#".into()
+            }
+        }),
+    };
+    let label = raw.split('/').next().unwrap_or(&raw).trim();
+    let label = if label.is_empty() { raw.clone() } else { label.to_string() };
+    let order = smooth_platform::util::character_group_index(lang, &raw).unwrap_or_else(|| fallback_order(&raw));
+    Heading { label, raw, order }
+}
+fn heading(name: &str) -> Heading {
+    heading_in(name, smooth_core::i18n::tag())
+}
+fn nav_letter(label: &str) -> Option<char> {
+    let mut chars = label.chars();
+    let c = chars.next()?;
+    (chars.next().is_none() && (c == '#' || c.is_ascii_uppercase())).then_some(c)
+}
+
+struct TopEntry {
+    name: String,
+    members: Vec<usize>,
+    folder: bool,
+    heading: Heading,
+}
+
+/// The top-level items of All apps: apps and folders of the Windows Start menu, in Windows' order.
+fn top_entries(st: &State, apps: &[&smooth_platform::apps::App]) -> Vec<TopEntry> {
+    let mut folders: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    if st.cfg.search.folders {
+        for (i, a) in apps.iter().enumerate().filter(|(_, a)| !a.folder.is_empty()) {
+            folders.entry(applist::folder_key(&a.folder)).or_default().push(i);
+        }
+    }
+    folders.retain(|_, v| v.len() > 1);
+    let mut in_folder = vec![false; apps.len()];
+    for v in folders.values() {
+        for &i in v {
+            in_folder[i] = true;
+        }
+    }
+    let mut out: Vec<TopEntry> = apps
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !in_folder[*i])
+        .map(|(i, a)| TopEntry { name: a.name.clone(), members: vec![i], folder: false, heading: heading(&a.name) })
+        .collect();
+    for mut v in folders.into_values() {
+        v.sort_by_cached_key(|&i| (applist::folder_key(&apps[i].name), i));
+        let name = apps[v[0]].folder.clone();
+        out.push(TopEntry { heading: heading(&name), name, members: v, folder: true });
+    }
+    out.sort_by_cached_key(|e| (e.heading.order, e.heading.raw.to_lowercase(), applist::folder_key(&e.name), e.members[0]));
+    out
+}
+
+/// A row of the list form of All apps.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Letter(String),
+    Folder { name: String, count: usize, open: bool },
+    App { at: usize, inside: bool },
+}
+
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
-    let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
-    applist::rows(&apps, &st.open_folders)
+    let apps = listed(st);
+    let mut out: Vec<Row> = Vec::new();
+    let mut last: Option<(usize, String)> = None;
+    for entry in top_entries(st, &apps) {
+        let key = (entry.heading.order, entry.heading.label.clone());
+        if last.as_ref() != Some(&key) {
+            last = Some(key);
+            out.push(Row::Letter(entry.heading.label.clone()));
+        }
+        if entry.folder {
+            let open = st.open_folders.contains(&entry.name);
+            out.push(Row::Folder { name: entry.name.clone(), count: entry.members.len(), open });
+            if open {
+                out.extend(entry.members.into_iter().map(|at| Row::App { at, inside: true }));
+            }
+        } else {
+            out.push(Row::App { at: entry.members[0], inside: false });
+        }
+    }
+    out
 }
 fn row_height(r: &Row) -> f32 {
     if matches!(r, Row::Letter(_)) {
@@ -77,33 +194,31 @@ enum GridEntry {
     Folder { name: String, count: usize, open: bool, members: Vec<usize> },
 }
 /// All apps split under their letter headings, in the grid's reading order.
-fn app_sections(st: &State) -> Vec<(char, Vec<GridEntry>)> {
+fn app_sections(st: &State) -> Vec<(String, Vec<GridEntry>)> {
     let apps = listed(st);
-    let folder_apps = |name: &str| -> Vec<usize> {
-        let key = applist::folder_key(name);
-        apps.iter().enumerate().filter(|(_, a)| !a.folder.is_empty() && applist::folder_key(&a.folder) == key).map(|(i, _)| i).collect()
-    };
-    let mut out: Vec<(char, Vec<GridEntry>)> = Vec::new();
-    for row in rows(st) {
-        match row {
-            Row::Letter(l) => out.push((l, Vec::new())),
-            Row::Folder { name, count, open } => {
-                if let Some((_, entries)) = out.last_mut() {
-                    let members = folder_apps(&name);
-                    entries.push(GridEntry::Folder { name, count, open, members });
-                }
+    let mut out: Vec<(String, Vec<GridEntry>)> = Vec::new();
+    let mut last: Option<(usize, String)> = None;
+    for entry in top_entries(st, &apps) {
+        let key = (entry.heading.order, entry.heading.label.clone());
+        if last.as_ref() != Some(&key) {
+            last = Some(key);
+            out.push((entry.heading.label.clone(), Vec::new()));
+        }
+        let entries = &mut out.last_mut().unwrap().1;
+        if entry.folder {
+            let open = st.open_folders.contains(&entry.name);
+            entries.push(GridEntry::Folder { name: entry.name.clone(), count: entry.members.len(), open, members: entry.members.clone() });
+            if open {
+                entries.extend(entry.members.into_iter().map(GridEntry::App));
             }
-            Row::App { at, .. } => {
-                if let Some((_, entries)) = out.last_mut() {
-                    entries.push(GridEntry::App(at));
-                }
-            }
+        } else {
+            entries.push(GridEntry::App(entry.members[0]));
         }
     }
     out
 }
-/// The letters all apps begin with, and how far down each of them is on the All apps page.
-pub fn letters(st: &State) -> Vec<(char, f32)> {
+/// Every section heading and how far down the All apps page it is.
+pub fn sections(st: &State) -> Vec<(String, f32)> {
     match st.cfg.search.apps_as {
         AppsAs::Grid => {
             let mut y = APPS_TOP;
@@ -118,14 +233,22 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
             let mut y = APPS_TOP;
             let mut out = vec![];
             for r in rows(st) {
-                if let Row::Letter(l) = r {
-                    out.push((l, y));
+                if let Row::Letter(l) = &r {
+                    out.push((l.clone(), y));
                 }
                 y += row_height(&r);
             }
             out
         }
     }
+}
+/// The ASCII letters and `#` that have a section, and how far down each of them is on the All apps page.
+pub fn letters(st: &State) -> Vec<(char, f32)> {
+    sections(st).into_iter().filter_map(|(l, y)| nav_letter(&l).map(|c| (c, y))).collect()
+}
+/// The first section whose heading is not `#` or an ASCII letter, such as Chinese pinyin, kana or Cyrillic.
+pub fn first_other(st: &State) -> Option<String> {
+    sections(st).into_iter().find(|(l, _)| nav_letter(l).is_none()).map(|(l, _)| l)
 }
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
@@ -280,15 +403,15 @@ pub(crate) struct NavItem {
 
 /// The quick-navigation marks laid out in a centred four-column grid in `area`: recent, `&`, `#`, A–Z, other scripts.
 pub(crate) fn nav_items(st: &State, area: Rect) -> Vec<NavItem> {
-    let present = letters(st);
-    let has = |ch: char| present.iter().any(|x| x.0 == ch);
+    let present: Vec<char> = sections(st).iter().filter_map(|(l, _)| nav_letter(l)).collect();
+    let has = |ch: char| present.contains(&ch);
     let mut rows: Vec<(Option<char>, String, StartJump, bool)> = Vec::with_capacity(31);
     rows.push((Some(g::CLOCK), tr("Recent").into(), StartJump::Recent, st.cfg.search.recent && !st.recent.is_empty()));
     rows.push((None, "#".into(), StartJump::Hash, has('#')));
     for ch in 'A'..='Z' {
         rows.push((None, ch.to_string(), StartJump::Letter(ch), has(ch)));
     }
-    let other = present.iter().any(|x| !x.0.is_ascii_uppercase() && x.0 != '#');
+    let other = first_other(st).is_some();
     rows.push((Some(g::GLOBE), tr("Other scripts").into(), StartJump::Other, other));
     let (want_w, want_h) = (4.0 * 64.0, 8.0 * 48.0);
     let fit = ((area.w - 24.0) / want_w).min((area.h - 16.0) / want_h).clamp(0.35, 1.0);
@@ -583,9 +706,9 @@ fn body_apps(ui: &mut Ui) {
     let apps = listed(st);
     for (letter, entries) in app_sections(st) {
         let head = a.cut_top(LETTER);
-        ui.spot(head.inset(0.0, 1.0), &letter.to_string(), 10.0, Act::StartNav);
-        let lw = ui.p.measure(&letter.to_string(), 13.5, 600).clamp(14.0, 120.0) + 10.0;
-        ui.text(&letter.to_string(), rect(head.x + 6.0, head.y, lw, head.h), 13.5, 600, c.dim);
+        ui.spot(head.inset(0.0, 1.0), &letter, 10.0, Act::StartNav);
+        let lw = ui.p.measure(&letter, 13.5, 600).clamp(14.0, 120.0) + 10.0;
+        ui.text(&letter, rect(head.x + 6.0, head.y, lw, head.h), 13.5, 600, c.dim);
         ui.p.fill(rect(head.x + 6.0 + lw, head.cy(), (head.w - lw - 8.0).max(0.0), 1.0), 0.0, c.line);
         for row in entries.chunks(COLS) {
             for (entry, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
@@ -619,8 +742,8 @@ fn list(ui: &mut Ui, mut a: Rect) {
         let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
         match row {
             Row::Letter(l) => {
-                ui.spot(rect(r.x + 6.0, r.y, 36.0, r.h), &l.to_string(), 9.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
-                ui.text(&l.to_string(), r.inset(18.0, 0.0), 12.5, 600, c.dim);
+                ui.spot(rect(r.x + 6.0, r.y, 36.0, r.h), &l, 9.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
+                ui.text(&l, r.inset(18.0, 0.0), 12.5, 600, c.dim);
             }
             Row::Folder { name, count, open } => {
                 ui.spot(r, &name, 12.0, Act::AppFolder(name.clone())).role = Role::Toggle(open);
@@ -788,7 +911,7 @@ mod tests {
         let app = |name: &str, folder: &str| smooth_platform::apps::App { id: name.into(), name: name.into(), folder: folder.into(), ..Default::default() };
         st.apps = [app("Alpha", ""), app("Beta", "Suite"), app("Bravo", "Suite"), app("Gamma", "Suite"), app("Charlie", "Suite"), app("Delta", "Suite"), app("Echo", "Suite")].into();
         let closed = app_sections(&st);
-        let entries = |secs: &[(char, Vec<GridEntry>)]| -> Vec<usize> { secs.iter().map(|(_, e)| e.len()).collect() };
+        let entries = |secs: &[(String, Vec<GridEntry>)]| -> Vec<usize> { secs.iter().map(|(_, e)| e.len()).collect() };
         assert_eq!(entries(&closed), [1, 1], "one app, and the Suite folder under S");
         assert!(matches!(&closed[1].1[0], GridEntry::Folder { name, count: 6, open: false, members } if name == "Suite" && members.len() == 6));
         let before = body_height(&st);
@@ -797,6 +920,20 @@ mod tests {
         assert_eq!(entries(&open), [1, 7], "the folder tile followed by its six apps");
         assert!(matches!(&open[1].1[0], GridEntry::Folder { open: true, .. }));
         assert_eq!(body_height(&st), before + TILE, "the extra row appears in the grid height");
+    }
+
+    #[test]
+    fn non_latin_apps_follow_windows_start_collation() {
+        assert_eq!(heading_in("微信", "zh-CN").label, "拼音W");
+        assert_eq!(heading_in("あいう", "ja-JP").label, "あ");
+        assert_eq!(heading_in("微信", "en-US").label, "漢字");
+        assert_eq!(heading_in("7-Zip", "zh-CN").label, "#");
+        assert_ne!(heading_in("Яндекс", "zh-CN").label, "…");
+        assert_ne!(heading_in("Яндекс", "zh-CN").label, "#");
+        let labels: std::collections::HashSet<_> = ["微信", "淘宝", "支付宝", "百度", "腾讯", "抖音"].into_iter().map(|n| heading_in(n, "zh-CN").label).collect();
+        assert!(labels.len() > 1, "different pinyin initials belong in different sections: {labels:?}");
+        assert!(heading_in("7-Zip", "zh-CN").order < heading_in("Alpha", "zh-CN").order);
+        assert!(heading_in("Alpha", "zh-CN").order < heading_in("微信", "zh-CN").order);
     }
 
     #[test]

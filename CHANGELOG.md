@@ -3,6 +3,42 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.2
+
+### New
+
+- **Start with Windows, at high priority if wanted**: *Settings → General → Windows* offers **Off**, **Standard** and
+  **High priority**. Standard keeps the per-user `Run` entry. High priority registers a per-user Task Scheduler logon
+  task (`Velour Autostart`) with a high scheduling priority, no delay and no battery, idle or execution-limit
+  restrictions; it starts `velour.exe --startup-high`, which raises the process priority class to High. It runs with the
+  user's ordinary rights, needs no administrator rights, and programs started from Velour keep the user's normal rights.
+  Switching to Standard/Off or uninstalling removes both the task and the `Run` entry. No Windows service is installed.
+- **Command line for autostart and lifecycle**: `velour --autostart` prints the mode and
+  `velour --autostart off|standard|high` chooses it; `--start` is the explicit plain start, `--quit` stops the running
+  copy and `--restart` stops and starts it again.
+- **Tray icons panel**: a Task Manager button in its header, and the four rings (CPU, GPU, RAM, C:) open their matching
+  performance module panels. Those panels open in the tray icons panel's place, anchored where that panel opens, instead
+  of growing from an island on the bar.
+- **Start, All apps**: sections now follow Windows' own Start collation for the interface language, so Chinese apps group
+  by pinyin initial (for example `拼音W`) and other scripts use their own Windows headings instead of all piling into one
+  `…` section.
+- **Folders of the Windows menu now work in the grid view too**: the app scan collects Start menu folders whenever the
+  option is on, not only in the list view.
+
+### Fixed
+
+- **The Windows taskbar no longer flashes when minimizing an application**: minimized windows make Explorer's hidden
+  auto-hide taskbar slide in and fade its opacity up from zero. Hidden Explorer taskbars now also get an empty window
+  region, so they stay invisible and click-through through that animation; the region is removed when the taskbar is
+  given back.
+- **Stopping or updating a high-priority copy**: `--quit`, `--restart`, install and update wait for a running copy that
+  has higher rights too, using the process list when Windows refuses to open it for waiting.
+- Autostart install, migration, repair and uninstall handle both the ordinary `Run` entry and the high-priority Task
+  Scheduler task.
+- **Performance readings in the tray icons panel no longer freeze**: while the tray icons panel is open it keeps
+  measuring CPU, GPU, memory and disk, even when no metering island is on the bar, asks for disk and GPU readings for
+  its rings and repaints when the numbers arrive.
+
 ## 0.7.1-alpha.4
 
 ### New

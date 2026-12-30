@@ -15,7 +15,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -51,6 +51,15 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
         // A game needs the computer more than the bar does.
         _ if game => Some(5000),
         _ => Some(2000),
+    }
+}
+
+/// Whether an open panel shows the computer's load: a performance module, or the tray icons panel with its four rings.
+fn needs_stats(what: &What) -> bool {
+    match what {
+        What::Background => true,
+        What::Widget(i) | What::Module(i) => i.meter() || *i == Island::Tray,
+        _ => false,
     }
 }
 
@@ -803,11 +812,8 @@ impl App {
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
-        let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-            Some(What::Widget(i)) => Some(*i),
-            _ => None,
-        };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let opened = self.shown.panel.as_ref().is_some_and(|p| needs_stats(&p.what));
+        if let Some(ms) = measure_every(self.shows(Island::meter), opened, self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -944,17 +950,19 @@ impl App {
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
-                let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-                    Some(What::Widget(i)) => Some(*i),
+                let panel = self.shown.panel.as_ref().map(|p| &p.what);
+                let widget = match panel {
+                    Some(What::Widget(i) | What::Module(i)) => Some(*i),
                     _ => None,
                 };
+                let rings = matches!(panel, Some(What::Background | What::Widget(Island::Tray)));
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
-                    disks: disks || disk,
+                    disks: disks || disk || rings,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
                     adapter: self.st.cfg.bar.adapter.clone(),
-                    gpu: card || gpu,
+                    gpu: card || gpu || rings,
                     card: self.st.cfg.bar.card.clone(),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
                     top: match widget {
@@ -1772,7 +1780,8 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                let widget = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_) | What::Module(_) | What::Background));
+                self.dirty |= if widget {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -2435,7 +2444,8 @@ impl App {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
             let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            // Folders are needed by both the grid and the list; the grid opens them in place.
+            jobs::apps(&self.link, search.folders);
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -3035,7 +3045,7 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(i) if i.meter() => {
+            What::Widget(i) | What::Module(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
@@ -3993,6 +4003,15 @@ mod tests {
         assert_eq!(measure_every(true, false, false, 30), Some(2000));
         assert_eq!(measure_every(false, true, true, 30), Some(1000));
         assert_eq!(measure_every(false, false, true, 30), None);
+    }
+    #[test]
+    fn the_tray_panel_and_its_modules_keep_measuring() {
+        assert!(needs_stats(&What::Background));
+        assert!(needs_stats(&What::Widget(Island::Tray)));
+        for i in [Island::Cpu, Island::Gpu, Island::Memory, Island::Disk] {
+            assert!(needs_stats(&What::Module(i)), "{i:?}");
+        }
+        assert!(!needs_stats(&What::Module(Island::Pill)));
     }
     /// Such as when Win brings the bar back over a game.
     #[test]

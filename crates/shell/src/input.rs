@@ -1227,7 +1227,11 @@ impl App {
     }
     /// Scroll Start to the apps with a letter. `keys`: the keyboard goes along.
     pub fn go_to_letter(&mut self, monitor: isize, l: char, keys: bool) {
-        let Some(y) = crate::views::start::letters(&self.st).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
+        self.go_to_section(monitor, &l.to_string(), keys);
+    }
+    /// Scroll Start to the apps under a section heading, as Windows names it. `keys`: the keyboard goes along.
+    pub fn go_to_section(&mut self, monitor: isize, label: &str, keys: bool) {
+        let Some(y) = crate::views::start::sections(&self.st).into_iter().find(|x| x.0 == label).map(|x| x.1) else { return };
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
         let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
         let Some(slot) = [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(is_start) else { return };
