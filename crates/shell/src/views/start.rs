@@ -18,7 +18,7 @@ pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
 /// Grid labels: up to two lines at this size, in a box of fixed height so every tile lines up.
 const LABEL_SIZE: f32 = 11.5;
-const LABEL_H: f32 = 32.0;
+const LABEL_H: f32 = 34.0;
 const HEADER: f32 = 30.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
@@ -421,7 +421,7 @@ pub fn tile_icon(spot: Rect) -> Rect {
 
 /// The label box inside a tile: under the 40 px icon.
 fn label_rect(r: Rect) -> Rect {
-    rect(r.x + 4.0, r.y + 56.0, r.w - 8.0, LABEL_H)
+    rect(r.x + 4.0, r.y + 55.0, r.w - 8.0, LABEL_H)
 }
 
 fn tile_name(ui: &Ui, r: Rect, name: &str) {
@@ -797,6 +797,15 @@ mod tests {
         assert_eq!(entries(&open), [1, 7], "the folder tile followed by its six apps");
         assert!(matches!(&open[1].1[0], GridEntry::Folder { open: true, .. }));
         assert_eq!(body_height(&st), before + TILE, "the extra row appears in the grid height");
+    }
+
+    #[test]
+    fn long_tile_names_fit_two_lines_in_the_label_box() {
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let (_, one) = sh.measure("Visual Studio", LABEL_SIZE, 400, None);
+        let (_, two) = sh.measure("Visual Studio Code", LABEL_SIZE, 400, Some(84.0));
+        assert!(two > one * 1.5, "it wraps: one line {one}, two lines {two}");
+        assert!(two <= LABEL_H, "both lines fit {two} in {LABEL_H}");
     }
 
     #[test]
