@@ -1207,8 +1207,9 @@ impl Page {
     /// Returns whether there was anything to scroll. The list of the day scrolls when the pointer is on it,
     /// the other one from anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, at: Option<(f32, f32)>, turn: crate::win::Wheel) -> Result<bool> {
-        // A touchpad brings its own momentum. With a spring on top the list would trail behind the fingers.
-        let spring = cx.motion.follow().filter(|_| !turn.fine).map(|s| Spring::new(s.omega, 1.0));
+        // A touchpad brings its own momentum. With a spring on top the list would trail behind the fingers; Start
+        // follows every wheel step directly so its long list never drifts on a touchpad that reports whole notches.
+        let spring = cx.motion.follow().filter(|_| !turn.fine && !matches!(w, What::Start)).map(|s| Spring::new(s.omega, 1.0));
         match self.list(at) {
             Some(b) => b.go(cx, w, b.scroll + turn.distance(crate::win::wheel_lines(), b.area.h), spring).map(|_| true),
             None => Ok(false),

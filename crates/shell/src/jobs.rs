@@ -1,5 +1,6 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
+use crate::state::FileNotice;
 use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
 use smooth_core::config::{Ai, Config, Tool};
@@ -104,8 +105,10 @@ pub enum Msg {
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
-    /// The words asked, whether only files were asked for, and what was found.
-    Files(String, bool, Vec<os::files::Hit>),
+    /// The words asked, whether only files were asked for, what was found and any fallback the service needed.
+    Files(String, bool, Vec<os::files::Hit>, Option<FileNotice>),
+    /// The browser sources asked for, and the bookmarks read from only those (each switched on by the user).
+    Bookmarks(Vec<String>, Vec<smooth_core::sites::SiteLink>),
     /// The words after `:` and what Bing says people type next.
     Suggest(String, Vec<String>),
     /// The line that was typed and what the page it names says about itself.
@@ -467,18 +470,47 @@ pub fn files(link: &Link, query: String, only: bool, indexer: String) {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        let note: std::cell::RefCell<Option<FileNotice>> = std::cell::RefCell::new(None);
         let mut emit = |hits: Vec<os::files::Hit>| {
             if current() {
-                link.send(Msg::Files(query.clone(), only, hits));
+                link.send(Msg::Files(query.clone(), only, hits, note.borrow().clone()));
             }
         };
-        let chosen = os::indexer::get(&indexer).filter(|p| p.available());
-        let answered = chosen.is_some_and(|p| !matches!(p.stream(&query, MAX, &mut emit), os::indexer::Outcome::Unavailable));
-        if !answered {
-            // Windows' own index is always there to fall back on.
-            let _ = os::indexer::windows().stream(&query, MAX, &mut emit);
+        let chosen = os::indexer::get(&indexer);
+        let windows = os::indexer::windows();
+        let is_windows = chosen.map_or(indexer == os::indexer::DEFAULT_ID, |p| p.id() == windows.id());
+        let chosen_name = chosen.map_or(indexer.as_str(), |p| p.name()).to_string();
+        let missing = chosen.is_none_or(|p| !p.available());
+        let answered = if is_windows {
+            chosen.is_some() && !matches!(windows.stream(&query, MAX, &mut emit), os::indexer::Outcome::Unavailable)
+        } else if let Some(p) = chosen.filter(|p| p.available()) {
+            !matches!(p.stream(&query, MAX, &mut emit), os::indexer::Outcome::Unavailable)
+        } else {
+            false
+        };
+        if answered {
+            return;
         }
+        if !is_windows {
+            // The chosen indexer is not installed, not running or too slow. Say so, and use Windows Search meanwhile.
+            *note.borrow_mut() = Some(FileNotice::Fallback { chosen: chosen_name.clone(), missing });
+            if !matches!(windows.stream(&query, MAX, &mut emit), os::indexer::Outcome::Unavailable) {
+                return;
+            }
+            // Windows Search is not answering either: look through the user's folders directly so search still works.
+            *note.borrow_mut() = Some(FileNotice::Local { chosen: chosen_name, missing });
+        } else {
+            *note.borrow_mut() = Some(FileNotice::Local { chosen: chosen_name, missing: false });
+        }
+        emit(os::files::local(&query, MAX));
     });
+}
+
+/// Read favorites from only the browser sources the user explicitly switched on.
+pub fn bookmarks(link: &Link, sources: Vec<String>) {
+    let link = link.clone();
+    let asked = sources.clone();
+    thread("bookmarks", move || link.send(Msg::Bookmarks(asked, os::bookmarks::load(&sources))));
 }
 
 /// Asks Windows for the mobile hotspot's state.

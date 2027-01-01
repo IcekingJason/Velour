@@ -43,6 +43,10 @@ const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 /// The most room for words of one's own.
 const WORDS_W: f32 = 320.0;
+/// The compact pill: a capsule the height of a round bar button, with an icon and a short text or picture.
+const CPAD: f32 = 8.0;
+const CGAP: f32 = 6.0;
+const CICON: f32 = 24.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out along the bar: from left to right, or `down`. Without a painter it only measures.
@@ -136,15 +140,23 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
+/// Whether the pill of a lying bar shows a live state as a compact capsule.
+fn compact_live(st: &State, monitor: isize) -> bool {
+    st.cfg.pill.compact && !st.cfg.bar.edge.upright() && !matches!(st.pill(monitor), Pill::Idle)
+}
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     let idle_home = st.pill_rest() == Pill::Idle && st.cfg.pill.at_rest == AtRest::Home;
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: if idle_home { H } else { PILL_H }, down: false };
+    let h = if idle_home || compact_live(st, ctx.monitor) { H } else { PILL_H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
 /// How tall the pill is. The idle Home icon is as high as a regular button; everything else keeps the pill height.
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
+    if compact_live(st, monitor) {
+        return H;
+    }
     match st.pill(monitor) {
         Pill::Toast => 62.0,
         Pill::Idle if st.cfg.pill.at_rest == AtRest::Home => H,
@@ -1525,8 +1537,266 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
+fn tint_pair(st: &State, tint: Tint) -> (Color, Color) {
+    let p = super::search::tint_color(&st.pal, tint);
+    (p, p.mix(st.pal.text, 0.55))
+}
+fn ellipsize(sh: &Shared, s: &str, size: f32, weight: u16, max: f32) -> String {
+    if sh.measure(s, size, weight, None).0 <= max {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    for ch in s.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        next.push('…');
+        if sh.measure(&next, size, weight, None).0 > max {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+/// A short text segment in the compact pill.
+fn ctext(f: &mut Flow, s: &str, size: f32, weight: u16, col: Color, max: f32) {
+    if s.is_empty() {
+        return;
+    }
+    let s = ellipsize(f.sh, s, size, weight, max);
+    let w = f.sh.measure(&s, size, weight, None).0.ceil() + 1.0;
+    f.add(w, |ui, r| ui.text(&s, r, size, weight, col));
+}
+fn cicon(f: &mut Flow, art: Art, primary: Color, secondary: Color) {
+    f.add(CICON, |ui, r| draw_art(ui.p, r.center(CICON, CICON), art, primary, secondary));
+}
+/// The stopwatch hand goes round once a minute; a timer's hand runs back against its total time.
+fn timer_angle(t: &Timer) -> f32 {
+    let left = t.left().as_secs_f32();
+    if t.counts_up() {
+        left.rem_euclid(60.0) / 60.0 * std::f32::consts::TAU
+    } else {
+        let total = t.total.max(1) as f32;
+        -((total - left).clamp(0.0, total) / total) * std::f32::consts::TAU
+    }
+}
+
+/// The live pill as a compact capsule: icon and a short text, or the actual picture with one appended display or
+/// button. Only the colours and arrangement change; paths are the official Fluent assets.
+fn compact(f: &mut Flow, st: &State, what: &Pill) -> bool {
+    let c = f.c;
+    match what {
+        Pill::Media => {
+            let Some(t) = &st.track else { return true };
+            f.gap(5.0);
+            f.add(30.0, |ui, r| {
+                let r = r.center(30.0, 30.0);
+                match &st.cover {
+                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                }
+            });
+            f.gap(7.0);
+            // The same wave the full pill shows, with the same colour.
+            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            f.gap(9.0);
+        }
+        Pill::Timer => {
+            let Some(t) = &st.timer else { return true };
+            let (disc, top) = if t.paused.is_some() {
+                (c.dim.alpha(0.9), c.faint)
+            } else if t.focus {
+                let (p, s) = tint_pair(st, Tint::Violet);
+                (s, p)
+            } else if t.counts_up() {
+                tint_pair(st, Tint::Mint)
+            } else {
+                tint_pair(st, Tint::Warm)
+            };
+            let angle = timer_angle(t);
+            f.gap(CPAD);
+            f.add(CICON, |ui, r| draw_timer(ui.p, r.center(CICON, CICON), disc, top, angle));
+            f.gap(CGAP);
+            let (time, _) = t.shown();
+            let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
+            f.sized(&time, &like, 13.0, 600, c.text);
+            let label = if t.paused.is_some() {
+                Some(tr("Paused"))
+            } else if t.focus {
+                Some(tr("Focus"))
+            } else if t.counts_up() {
+                Some(tr("Stopwatch"))
+            } else {
+                None
+            };
+            if let Some(l) = label {
+                f.gap(5.0);
+                ctext(f, l, 11.5, 400, c.dim, 76.0);
+            }
+            f.gap(10.0);
+        }
+        Pill::Next(start, _) => {
+            let min = (*start - st.now + 59) / 60;
+            let (p, s) = tint_pair(st, Tint::Cool);
+            f.gap(CPAD);
+            cicon(f, Art::Calendar, p, s);
+            f.gap(CGAP);
+            let text = if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() };
+            ctext(f, &text, 12.5, 600, c.text, 88.0);
+            if let Some(link) = st.call(*start) {
+                f.gap(6.0);
+                let w = f.sh.measure(tr("Join"), 12.0, 600, None).0.ceil() + 20.0;
+                f.add(w, |ui, r| {
+                    ui.button(r.center(w, 26.0), None, tr("Join"), Kind::Primary, Act::Join(link.clone()));
+                });
+                f.gap(8.0);
+            } else {
+                f.gap(10.0);
+            }
+        }
+        Pill::Agents => {
+            let list = st.busy_agents();
+            let Some(a) = list.first() else { return true };
+            let waits = a.phase.waits();
+            let (p, s) = tint_pair(st, if waits { Tint::Warm } else { Tint::Violet });
+            f.gap(CPAD);
+            cicon(f, Art::Bot, p, s);
+            if waits {
+                f.gap(CGAP);
+                ctext(f, tr("Waiting"), 12.5, 600, c.text, 100.0);
+                f.gap(10.0);
+            } else if list.len() > 1 {
+                f.gap(CGAP);
+                f.sized(&list.len().to_string(), "99", 13.0, 600, c.text);
+                f.gap(10.0);
+            } else {
+                f.gap(CPAD);
+            }
+        }
+        Pill::Toast => {
+            let Some(t) = &st.toast else { return true };
+            f.gap(5.0);
+            f.add(32.0, |ui, r| super::note::face(ui, t, r));
+            f.gap(6.0);
+            let count = st.unread().max(1);
+            let label = if count > 99 { "99+".to_string() } else { count.to_string() };
+            let bw = (f.sh.measure(&label, 10.5, 650, None).0 + 10.0).max(18.0).ceil();
+            f.add(bw, |ui, r| {
+                let b = r.center(bw, 18.0);
+                ui.p.fill(b, 9.0, ui.c.track);
+                ui.center(&label, b, 10.5, 650, ui.c.text);
+            });
+            f.gap(9.0);
+        }
+        Pill::Shot => {
+            let Some(shot) = st.shot else { return true };
+            let Some(item) = st.stash.get(shot.id) else { return true };
+            let Some(pic) = item.picture else { return true };
+            let h = 30.0;
+            let w = (h * pic.w as f32 / pic.h.max(1) as f32).clamp(h, 54.0).round();
+            f.gap(5.0);
+            f.add(w, |ui, r| {
+                let r = r.center(w, h);
+                match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
+                    Some(b) if !shot.away => {
+                        ui.p.image(&b, r, 8.0, 1.0);
+                        ui.p.stroke(r, 8.0, 1.0, ui.c.line);
+                    }
+                    _ => ui.p.fill(r, 8.0, ui.c.track),
+                }
+            });
+            f.gap(4.0);
+            f.add(26.0, |ui, r| {
+                ui.icon_button(r.center(26.0, 26.0), g::CLOSE, tr("Dismiss"), Act::ShotDismiss);
+            });
+            f.gap(5.0);
+        }
+        Pill::Code => {
+            let Some(k) = &st.code else { return true };
+            let (p, s) = tint_pair(st, Tint::Mint);
+            f.gap(CPAD);
+            cicon(f, Art::Key, p, s);
+            f.gap(CGAP);
+            let digits = spaced(&k.digits);
+            let w = f.sh.typed(&digits, 13.0, 600, false).ceil() + 1.0;
+            let col = if k.copied { c.good } else { c.text };
+            f.add(w, |ui, r| ui.p.typed(&digits, r, 13.0, 600, col, false));
+            f.gap(10.0);
+        }
+        Pill::Volume => {
+            let muted = st.sound.muted && st.louder.is_none();
+            f.gap(CPAD);
+            if let Some((id, _)) = &st.louder {
+                f.add(CICON, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(22.0, 22.0)));
+            } else {
+                let (p, s) = tint_pair(st, Tint::Mint);
+                let (p, s) = if muted {
+                    let dim = p.mix(c.dim, 0.65);
+                    (dim, dim.alpha(0.25))
+                } else {
+                    (p, s)
+                };
+                cicon(f, Art::Speaker, p, s);
+            }
+            f.gap(CGAP);
+            let v = st.louder.as_ref().map_or(if muted { 0.0 } else { st.sound.volume }, |l| l.1);
+            if muted {
+                ctext(f, tr("Muted"), 13.0, 600, c.text, 70.0);
+            } else {
+                f.sized(&percent(v), "100%", 13.0, 600, c.text);
+            }
+            f.gap(10.0);
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return true };
+            let (p, s) = tint_pair(st, Tint::Warm);
+            f.gap(CPAD);
+            cicon(f, Art::Brightness, p, s);
+            f.gap(CGAP);
+            f.sized(&percent(v), "100%", 13.0, 600, c.text);
+            f.gap(10.0);
+        }
+        Pill::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return true };
+            let (p, s) = tint_pair(st, Tint::Cool);
+            f.gap(CPAD);
+            // A soft board with the keys in the stronger tone.
+            cicon(f, Art::Keyboard, s, p);
+            f.gap(CGAP);
+            let text = if l.short.is_empty() { l.name.clone() } else { l.short.clone() };
+            ctext(f, &text, 13.0, 600, c.text, 110.0);
+            f.gap(10.0);
+        }
+        Pill::Hint => {
+            let Some(h) = &st.hint else { return true };
+            let (p, s) = tint_pair(st, Tint::Lime);
+            let key = h.glyph == g::KEYBOARD;
+            let output = h.glyph == g::HEADPHONES || h.glyph == g::SPEAKER;
+            f.gap(CPAD);
+            if key && h.what == "Num Lock" {
+                cicon(f, Art::Number, p, s);
+            } else if key && h.what == "Caps Lock" {
+                cicon(f, Art::Lock, p, s);
+            } else if output {
+                cicon(f, Art::Speaker, s, p);
+            } else {
+                cicon(f, Art::Info, p, s);
+            }
+            f.gap(CGAP);
+            let text = if h.how.is_empty() { h.what.clone() } else { format!("{} {}", h.what, h.how) };
+            ctext(f, &text, 12.5, 600, c.text, 140.0);
+            f.gap(10.0);
+        }
+        Pill::Idle => return false,
+    }
+    true
+}
+
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
+    if compact_live(st, ctx.monitor) && compact(f, st, &now) {
+        return;
+    }
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
@@ -2042,6 +2312,37 @@ mod tests {
             st.volume_until = None;
         }
     }
+    #[test]
+    fn a_compact_live_pill_is_a_bar_button_high_capsule_with_short_text() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.compact = true;
+        st.timer = Some(Timer::new(600, false));
+        let (w, h) = size(&st, &sh, ctx, Island::Pill);
+        assert_eq!((h, pill_height(&st, 0)), (H, H));
+        assert!(w > H, "the timer keeps its short time beside the icon: {w}");
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        assert_eq!(pill_height(&st, 0), H);
+        st.cfg.pill.compact = false;
+        st.timer = None;
+        st.volume_until = None;
+        assert_eq!(pill_height(&st, 0), PILL_H);
+    }
+
+    #[test]
+    fn the_timer_hand_goes_clockwise_for_a_stopwatch_and_back_for_a_timer() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let tau = std::f32::consts::TAU;
+        let watch = Timer::up(Duration::from_secs(15));
+        assert!((timer_angle(&watch) - tau * 0.25).abs() < 0.05);
+        let timer = Timer { total: 100, ends: Instant::now(), paused: Some(Duration::from_secs(75)), focus: false };
+        assert!((timer_angle(&timer) + tau * 0.25).abs() < 0.01);
+    }
+
     #[test]
     fn the_island_of_the_desktops_stays_as_wide_whichever_is_shown() {
         use super::*;

@@ -34,6 +34,9 @@ const DRAWER: f32 = 46.0;
 /// The chosen row of a previewable picture: a large preview inside its card, with its actions below.
 const PREVIEW_H: f32 = 132.0;
 const PREVIEW_DRAWER: f32 = 174.0;
+/// A thin line above the results when the chosen file indexer needed a fallback.
+const NOTICE_H: f32 = 26.0;
+const NOTICE_GAP: f32 = 6.0;
 
 fn query(st: &State) -> &str {
     st.draft(Field::Search).trim()
@@ -119,12 +122,42 @@ fn history_height(st: &State) -> f32 {
     HIST_GAP + HIST_HEAD + rows * HIST_ROW + (rows - 1.0).max(0.0) * HIST_SEP
 }
 
+/// What the search should know about the file service right now, if anything is wrong.
+fn notice_text(st: &State) -> Option<String> {
+    if query(st).is_empty() {
+        return None;
+    }
+    if !st.cfg.search.files {
+        return mode(st).eq(&Mode::Files).then(|| tr("File search is off in Settings").to_string());
+    }
+    match st.file_notice.as_ref()? {
+        FileNotice::Fallback { chosen, missing } => {
+            Some(if *missing { tr("{} was not found; using Windows Search").replace("{}", chosen) } else { tr("{} is not running; using Windows Search").replace("{}", chosen) })
+        }
+        FileNotice::Local { chosen, missing } => Some(if chosen.eq_ignore_ascii_case("Windows Search") {
+            tr("Windows Search is not running; searching folders directly").to_string()
+        } else if *missing {
+            tr("{} was not found; searching folders directly").replace("{}", chosen)
+        } else {
+            tr("{} is not running; searching folders directly").replace("{}", chosen)
+        }),
+    }
+}
+
+fn notice_height(st: &State) -> f32 {
+    if notice_text(st).is_some() {
+        NOTICE_H + NOTICE_GAP
+    } else {
+        0.0
+    }
+}
+
 /// The height of the list under the box, whether it shows results or the trigger grid.
 fn body_height(st: &State) -> f32 {
     if query(st).is_empty() {
         grid_height() + history_height(st)
     } else {
-        rows(st) * ROW + drawer(st)
+        rows(st) * ROW + drawer(st) + notice_height(st)
     }
 }
 
@@ -174,14 +207,30 @@ pub fn draw(ui: &mut Ui) {
 
 /// The scrolled part under the box: the trigger grid and recent searches, or the results.
 pub fn body(ui: &mut Ui) {
-    let a = ui.p.area();
+    let mut a = ui.p.area();
     if query(ui.st).is_empty() {
         let gh = grid_height();
         tiles(ui, rect(a.x, a.y, a.w, gh));
         history(ui, rect(a.x, a.y + gh, a.w, (a.h - gh).max(0.0)));
     } else {
+        if let Some(text) = notice_text(ui.st) {
+            notice(ui, a.cut_top(NOTICE_H), &text);
+            a.cut_top(NOTICE_GAP);
+        }
         results(ui, a);
     }
+}
+
+/// A quiet warning line above the results: the chosen service was unavailable and another path answered.
+fn notice(ui: &mut Ui, r: Rect, text: &str) {
+    let c = ui.c;
+    ui.p.fill(r, 8.0, soft(&c, c.warn, 0.13));
+    let mut q = r.inset(9.0, 0.0);
+    ui.p.icon(g::INFO, q.cut_left(14.0).center(12.0, 12.0), 10.5, c.warn);
+    q.cut_left(6.0);
+    ui.p.clip(q);
+    ui.text(text, q, 11.0, 500, c.warn);
+    ui.p.unclip();
 }
 
 /// The latest searches under the trigger grid. Each opens the search again; the latest six only.
@@ -811,6 +860,24 @@ mod tests {
         // Every tile says what it is in one word, and the ones led to by keys show them.
         assert!(f.iter().all(|x| smooth_core::i18n::known(x.name)));
         assert!(f.iter().any(|x| x.keys.is_empty()) && f.iter().any(|x| x.keys.contains(&"Win+V")));
+    }
+
+    #[test]
+    fn a_fallback_says_why_files_are_still_found() {
+        let mut st = state();
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("+report"));
+        st.file_notice = Some(FileNotice::Fallback { chosen: "Everything".into(), missing: false });
+        assert_eq!(notice_text(&st).as_deref(), Some("Everything is not running; using Windows Search"));
+        st.file_notice = Some(FileNotice::Fallback { chosen: "Arke".into(), missing: true });
+        assert_eq!(notice_text(&st).as_deref(), Some("Arke was not found; using Windows Search"));
+        st.file_notice = Some(FileNotice::Local { chosen: "Windows Search".into(), missing: false });
+        assert_eq!(notice_text(&st).as_deref(), Some("Windows Search is not running; searching folders directly"));
+        st.file_notice = None;
+        st.cfg.search.files = false;
+        assert_eq!(notice_text(&st).as_deref(), Some("File search is off in Settings"));
+        // Normal queries that are not in file mode do not warn about a missing service unless a fallback happened.
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notepad"));
+        assert_eq!(notice_text(&st), None);
     }
 
     #[test]

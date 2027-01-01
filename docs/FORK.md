@@ -1,7 +1,7 @@
 # This fork: Velour, shaped for speed
 
 This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1 and released here as `0.7.2`.
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1, released here as `0.7.2` and now `0.7.3`.
 It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
@@ -123,7 +123,7 @@ own trigger tiles, history and mode signs below stay.
 | Typed | What happens |
 | --- | --- |
 | `> Get-Date` | Runs the command in Windows PowerShell (hidden, profile skipped, 10 s limit) and shows what it printed in a panel. Enter or the Copy button copies the output; *Run again* repeats it. The command itself can be copied from its line. |
-| `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). Needs the chosen indexer or the Windows index. |
+| `+report` | Files only, as the whole list, from the first letter on (no two-letter threshold). The `+` is stripped before the request reaches the indexer. If the chosen indexer is not running, a quiet line above the results says so and Windows Search is used; if Windows Search is stopped too, the usual user folders are scanned directly. |
 | `:rust` | Web mode: Bing's suggestions above the direct search row. Enter searches the chosen suggestion. |
 | `=2+2*3` | Calculator mode (SuperDuperUltraLauncher's `=`): one result row, Enter copies the number. `=sqrt(16)`, `=pi*2`, `=15% of 80` work too; a slip like `=nope` or `=1/0` falls back to ordinary search. Without `=` a sum typed into the box still shows its result among the rows, as before. |
 
@@ -169,6 +169,25 @@ Unknown ids fall back to `windows` at startup. To add a provider of one's own, i
 `crates/platform` (or anywhere that can reach the platform crate) and call `smooth_platform::indexer::register` with a
 `'static` value; it then appears in Settings and can be selected by its `id` without touching the shell. No list of
 providers is hard-coded in the interface.
+
+### Manage button for user-scripted AI limits
+
+A plan parsed from a user JSON file/address (`usage::own`) or from a saved provider answer (`usage/saved.rs`) accepts an
+optional `url` field: only `http://` and `https://` links without whitespace are kept, clipped to 500 characters. When a
+`Plan` has one, the AI limits panel draws a compact **Manage** button at the right of its service card header (shared once
+for a grouped service card) with `Act::Url(url)`, opening the provider's dashboard in the default browser. Existing
+providers without the field are unchanged.
+
+### Custom websites and browser bookmarks
+
+*Settings → Start and search → Your sites* stores `[[search.sites]]` entries (`name`, `url`, optional `aliases`): typing the
+name, an alias or the domain offers a site row with the same scoring as the built-in shelf. A missing scheme becomes
+`https://`; only http(s) addresses are kept. Browser bookmark sources are listed one by one (`[search] bookmark_browsers`,
+**all off by default**; `BOOKMARK_SOURCES` in `crates/core/src/sites.rs`): Edge, Chrome, Firefox, Brave, Chromium, Vivaldi,
+Opera, Opera GX, LibreWolf and Waterfox. Only a source whose id the user explicitly adds is opened. Up to 800 http(s)
+bookmarks from those sources are kept in `%LOCALAPPDATA%\Velour\bookmarks.json` and refreshed at startup, every five
+minutes, on resume and when Search opens; changing the selection clears previous results and reads only the new selection.
+Bookmarks appear as `Bookmark` rows and never leave the computer; turning every browser off clears them.
 
 ### Web engines of the user's own
 
@@ -343,7 +362,10 @@ their own, opened from that panel with the usual back arrow:
   internet connection profile's tethering capability and operational state. When Windows can host a hotspot, the tile
   is a real switch (`Act::Hotspot`): it shows Busy while Windows is turning it on or off, the worker calls
   `StartTetheringAsync` / `StopTetheringAsync` and reports the state it ends up in (`Msg::Hotspot`); when the PC has
-  no capable adapter or policy/operator blocks it, the tile opens `ms-settings:network-mobilehotspot` instead.
+  no capable adapter or policy/operator blocks it, the tile opens `ms-settings:network-mobilehotspot` instead. While
+  on, the tile label shows connected clients over the adapter's maximum (`ClientCount / MaxClientCount`, e.g. `2 / 8`),
+  falling back to the count or `On` when Windows refuses one of the numbers; Quick settings polls the state every 2 s
+  while its main page is open so the count stays live.
 - **HDR** (`platform/src/display.rs`, documented DisplayConfig API). `DisplayConfigGetDeviceInfo` type 9
   (`GET_ADVANCED_COLOR_INFO`) reads supported/enabled bits for every active target; `DisplayConfigSetDeviceInfo`
   type 10 (`SET_ADVANCED_COLOR_STATE`) toggles HDR on all supporting active displays. When no active display supports

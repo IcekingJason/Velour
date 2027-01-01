@@ -35,6 +35,9 @@ impl Theirs {
     }
     pub fn closed(&mut self) {
         self.went = self.came.take().map(|t| (Instant::now(), t.elapsed()));
+        // A panel the user closed must not be put back when the native Start finishes going away.
+        self.next = None;
+        self.tries = 0;
     }
     /// How long ours had been open when theirs came.
     fn ours(&self) -> Option<Duration> {
@@ -56,7 +59,8 @@ impl App {
         }
         let open = wins::start_open();
         if let (Some(next), false) = (&self.theirs.next, open) {
-            if next.ours {
+            // Something opened while theirs was going away (such as a Win shortcut) stays; do not put Start over it.
+            if next.ours && self.panel().is_none() {
                 self.open(What::Start, Some(self.here()), None);
             }
             (self.theirs.next, self.theirs.tries) = (None, 0);

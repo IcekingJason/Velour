@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -147,12 +148,32 @@ pub struct Wheel {
     /// Not in whole notches.
     pub fine: bool,
 }
+/// A touchpad scroll stream can contain whole-notch deltas too, for instance during a fast flick. Once a stream is
+/// recognised as fine, keep it fine for this long after its last event so no spring creeps in at the end.
+const WHEEL_STICKY: Duration = Duration::from_millis(250);
+/// Two wheel events closer together than this are a touchpad stream rather than a hand turning a mouse wheel.
+const WHEEL_RAPID: Duration = Duration::from_millis(80);
+
+fn wheel_is_fine(delta: i32, touchpad: bool, previous: Option<(Instant, bool)>, now: Instant) -> bool {
+    let recent = previous.and_then(|(at, fine)| Some((now.saturating_duration_since(at), fine)));
+    let rapid = recent.is_some_and(|(gap, _)| gap < WHEEL_RAPID);
+    let sticky = recent.is_some_and(|(gap, fine)| fine && gap < WHEEL_STICKY);
+    touchpad || delta % WHEEL_DELTA as i32 != 0 || rapid || sticky
+}
+
 impl Wheel {
     fn new(delta: i32) -> Self {
         // Some touchpads pass for a mouse, but those do not keep to whole notches.
         let mut from = INPUT_MESSAGE_SOURCE::default();
         let touchpad = unsafe { GetCurrentInputMessageSource(&mut from).is_ok() } && from.deviceType == IMDT_TOUCHPAD;
-        Self { delta, fine: touchpad || delta % WHEEL_DELTA as i32 != 0 }
+        let now = Instant::now();
+        let fine = WHEEL_STREAM.with(|last| {
+            let previous = last.get();
+            let fine = wheel_is_fine(delta, touchpad, previous, now);
+            last.set(Some((now, fine)));
+            fine
+        });
+        Self { delta, fine }
     }
     /// How far to scroll a list `h` high. `lines` for each notch, as set in Windows; there `u32::MAX` means a whole page.
     pub fn distance(self, lines: u32, h: f32) -> f32 {
@@ -181,6 +202,8 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    /// When the last wheel event came, and whether it was high resolution.
+    static WHEEL_STREAM: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
     /// Tells us about the keyboard on the screen while we want it there.
     static PANE: RefCell<Option<(IFrameworkInputPane, u32)>> = const { RefCell::new(None) };
 }
@@ -839,6 +862,18 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 3), 2);
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
+    }
+    #[test]
+    fn a_touchpad_stream_stays_fine_even_when_a_notch_is_whole() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert!(!wheel_is_fine(-120, false, None, t), "a lone notch is a mouse wheel");
+        assert!(!wheel_is_fine(-120, false, Some((t, false)), ms(400)));
+        assert!(wheel_is_fine(-120, false, Some((t, false)), ms(10)), "rapid events are a touchpad stream");
+        assert!(wheel_is_fine(-240, false, Some((ms(10), true)), ms(30)));
+        assert!(wheel_is_fine(-120, false, Some((ms(30), true)), ms(200)), "a pause in the stream stays fine");
+        assert!(!wheel_is_fine(-120, false, Some((ms(30), true)), ms(1000)), "long after, a wheel is a wheel again");
+        assert!(wheel_is_fine(-120, true, None, t), "a source that says touchpad is always fine");
     }
     #[test]
     fn small_steps_of_a_touchpad_add_up() {

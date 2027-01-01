@@ -13,7 +13,11 @@ pub enum Status {
     #[default]
     Unavailable,
     Off,
-    On,
+    /// On, with the connected client count and the adapter's maximum when Windows tells them.
+    On {
+        clients: Option<u32>,
+        max: Option<u32>,
+    },
     /// Windows is turning it on or off.
     Busy,
 }
@@ -44,7 +48,7 @@ fn manager() -> Option<NetworkOperatorTetheringManager> {
 pub fn status() -> Status {
     let Some(m) = manager() else { return Status::Unavailable };
     match m.TetheringOperationalState() {
-        Ok(s) if s == TetheringOperationalState::On => Status::On,
+        Ok(s) if s == TetheringOperationalState::On => Status::On { clients: m.ClientCount().ok(), max: m.MaxClientCount().ok() },
         Ok(s) if s == TetheringOperationalState::Off => Status::Off,
         Ok(s) if s == TetheringOperationalState::InTransition => Status::Busy,
         _ => Status::Unavailable,
@@ -65,7 +69,7 @@ pub fn set(on: bool) -> bool {
 pub fn get() -> Option<bool> {
     match status() {
         Status::Off => Some(false),
-        Status::On | Status::Busy => Some(true),
+        Status::On { .. } | Status::Busy => Some(true),
         Status::Unavailable => None,
     }
 }

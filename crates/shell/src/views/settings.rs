@@ -413,6 +413,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard",
             "status.keyboard_pill",
             "pill.at_rest",
+            "pill.compact",
             "pill.brightness",
             "pill.changes",
             "pill.music",
@@ -475,6 +476,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.history",
             "search.indexer",
             "search.engines",
+            "search.sites",
+            "search.bookmark_browsers",
             "bar.start_button",
         ],
         Page::Alerts => &[
@@ -920,6 +923,8 @@ fn islands(l: &mut List) {
 fn pill(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    let lying = !cfg.bar.edge.upright();
+    let compact = cfg.pill.compact && lying;
     l.section(tr("Pill"));
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
@@ -931,6 +936,20 @@ fn pill(l: &mut List) {
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
+    if lying {
+        l.pick(
+            tr("Live activity"),
+            tr("Full shows the title, lyrics and controls; compact shows a short capsule with an icon, a short text or picture"),
+            picks!(cfg.pill.compact, pill.compact; tr("Full pill") => false, tr("Compact capsule") => true),
+        );
+    } else {
+        l.note(tr("An upright bar already shows the pill in short form."));
+    }
+    if st.bright.is_some() {
+        l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
+    }
+    l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
+    l.section(tr("Music in the pill"));
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
         let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
@@ -942,17 +961,15 @@ fn pill(l: &mut List) {
             l.switch(&title, "", on, Act::Set(Rc::new(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) })));
         }
         l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
-    }
-    if cfg.pill.music {
-        l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
-        l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
-        l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+        if compact {
+            l.note(tr("The compact pill shows the album cover and live wave; keys, the progress line and lyrics belong to the full pill."));
+        } else {
+            l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+            l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
+            l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+        }
     }
-    if st.bright.is_some() {
-        l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
-    }
-    l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
 }
 
 fn apps(l: &mut List) {
@@ -1156,6 +1173,42 @@ fn search(l: &mut List) {
     l.field(tr("Name (optional)"), "", Field::EngineName, "GitHub");
     l.field(tr("Address"), tr("{query} stands for what you type"), Field::EngineUrl, "https://…?q={query}");
     l.button(tr("Add search engine"), tr("You can add more than one; each uses its own keyword"), tr("Add"), Act::Submit(Field::EngineUrl));
+    l.section(tr("Your sites"));
+    l.note(tr("Type a site's name, alias or domain in Search to open it. Your own sites stay on this PC."));
+    for s in &cfg.search.sites {
+        let url = s.url.clone();
+        l.button(&s.name, &s.url, tr("Remove"), Act::Set(Rc::new(move |c: &mut Config| c.search.sites.retain(|x| x.url != url))));
+    }
+    l.field(tr("Name"), "", Field::SiteName, "GitHub");
+    l.field(tr("Address"), "", Field::SiteUrl, "https://github.com");
+    l.field(tr("Aliases (optional)"), tr("Separated by commas; a site opens by name, alias or domain"), Field::SiteAlias, "gh, code");
+    l.button(tr("Add site"), tr("Opens at its address when you type its name, alias or domain"), tr("Add"), Act::Submit(Field::SiteUrl));
+    l.section(tr("Browser bookmarks"));
+    l.note(tr("Each browser is off by default. Turn on only the browsers you want Velour to read bookmarks from; nothing leaves this PC."));
+    for (id, name) in smooth_core::sites::BOOKMARK_SOURCES {
+        let on = cfg.search.bookmark_browsers.iter().any(|s| s.as_str() == *id);
+        let key = id.to_string();
+        l.switch(
+            name,
+            "",
+            on,
+            Act::Set(Rc::new(move |c: &mut Config| {
+                if let Some(i) = c.search.bookmark_browsers.iter().position(|s| s == &key) {
+                    c.search.bookmark_browsers.remove(i);
+                } else {
+                    c.search.bookmark_browsers.push(key.clone());
+                }
+            }) as Change),
+        );
+    }
+    if !cfg.search.bookmark_browsers.is_empty() {
+        let n = st.bookmarks.len();
+        if n == 0 {
+            l.note(tr("No browser bookmarks found yet."));
+        } else {
+            l.note(&tr("Browser bookmarks synced: {}").replace("{}", &n.to_string()));
+        }
+    }
     l.section(tr("Good to know"));
     l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
 }
@@ -1455,7 +1508,7 @@ fn about(l: &mut List) {
 }
 
 /// Limits from anywhere, in the format of `usage::own`.
-const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+const EXAMPLE: &str = r#"{"name": "Budget", "url": "https://example.com/usage", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

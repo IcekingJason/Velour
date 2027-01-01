@@ -8,6 +8,7 @@ pub mod arke;
 pub mod ask;
 pub mod audio;
 pub mod badges;
+pub mod bookmarks;
 pub mod calendars;
 pub mod clipboard;
 pub mod copilot;

@@ -947,6 +947,8 @@ pub struct PillCfg {
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
     pub words: String,
+    /// Live activity as a short capsule: an icon, short text or picture, and one action.
+    pub compact: bool,
     /// Show the brightness, and not the bubble of Windows.
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
@@ -1062,6 +1064,11 @@ pub struct SearchCfg {
     pub indexer: String,
     /// Web searches of the user's own (`gh rust`, `哔哩哔哩 原神`): keyword and address format. Empty by default.
     pub engines: Vec<crate::search::WebEngine>,
+    /// Websites the user added to Search: name, address and optional aliases.
+    pub sites: Vec<crate::sites::SiteLink>,
+    /// Browser bookmark sources the user explicitly switched on, by id from
+    /// [`crate::sites::BOOKMARK_SOURCES`]. Empty by default, so no browser is read until chosen.
+    pub bookmark_browsers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1283,7 +1290,19 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            compact: false,
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1330,6 +1349,8 @@ impl Default for SearchCfg {
             history: true,
             indexer: "windows".into(),
             engines: vec![],
+            sites: vec![],
+            bookmark_browsers: vec![],
         }
     }
 }
@@ -1522,6 +1543,15 @@ impl Config {
             e.url = e.url.trim().to_string();
             e.name = e.name.trim().to_string();
         }
+        self.search.sites.retain_mut(|s| s.tidy());
+        let mut seen_sites = std::collections::HashSet::new();
+        self.search.sites.retain(|s| seen_sites.insert(s.url.to_ascii_lowercase()));
+        for id in &mut self.search.bookmark_browsers {
+            *id = id.trim().to_ascii_lowercase();
+        }
+        self.search.bookmark_browsers.retain(|id| crate::sites::BOOKMARK_SOURCES.iter().any(|s| s.0 == id));
+        self.search.bookmark_browsers.sort();
+        self.search.bookmark_browsers.dedup();
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
@@ -2059,6 +2089,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
     }
+    #[test]
+    fn own_sites_and_bookmark_sources_are_off_by_default() {
+        let fresh = Config::default();
+        assert!(fresh.search.sites.is_empty());
+        assert!(fresh.search.bookmark_browsers.is_empty());
+        // A bare old-style `bookmarks = true` must not switch any browser on by itself.
+        let c = Config::parse(
+            "[search]\nbookmarks = true\nbookmark_browsers = [\"Firefox\", \"edge\", \"unknown\", \"edge\"]\n\n[[search.sites]]\nname = \"Rust\"\nurl = \"https://www.rust-lang.org\"\naliases = [\"rs\"]\n\n[[search.sites]]\nurl = \"not a url\"\n",
+        );
+        assert_eq!(c.search.bookmark_browsers, ["edge", "firefox"]);
+        assert_eq!(c.search.sites.len(), 1);
+        assert_eq!((c.search.sites[0].name.as_str(), c.search.sites[0].url.as_str()), ("Rust", "https://www.rust-lang.org"));
+        assert_eq!(c.search.sites[0].aliases, ["rs"]);
+    }
+
     #[test]
     fn the_web_is_searched_with_what_was_chosen() {
         assert_eq!(SearchCfg::default().web("a b"), ("Google", "https://www.google.com/search?q=a%20b".into()));

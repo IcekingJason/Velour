@@ -14,7 +14,7 @@
 Velour takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7.2, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.7.3, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `velour --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
@@ -64,7 +64,11 @@ Below them are all apps, as tiles or as a list with letters. Start opens out of 
 searched with the engine you like, or with an address of your own. In Velour, Start stays the grid of pinned apps (with
 folders), recent files and all apps; the box at the top of Start, the Search island on the bar or <kbd>Win</kbd>+<kbd>S</kbd> opens a
 separate **Search panel** with its own trigger tiles, search history, inline switches, drawers and picture previews, and typing in
-Start moves over to it. Files can come from Windows' index, Everything or Arke.
+Start moves over to it. Files can come from Windows' index, Everything or Arke; when the chosen indexer is not running, Search says so
+and falls back to Windows' index (and, if that is stopped too, a direct scan of your usual folders). Websites you type by name can be
+added under *Settings → Start and search → Your sites* (name, address and optional aliases). Browser favorites can optionally be
+read into Search from Edge, Chrome, Firefox, Brave, Chromium, Vivaldi, Opera, Opera GX, LibreWolf or Waterfox: every browser has its
+own switch, all are off by default, only the ones you turn on are read, and the data stays on this PC.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
 
@@ -87,7 +91,7 @@ under *Notifications*.
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
-hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
+hotspot (showing connected clients / maximum while on), VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
@@ -250,7 +254,7 @@ switch it on, Orca keep on your computer and from the status line of Claude Code
 also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Velour never signs in anywhere,
 and never reads the keys of another program. The one exception is OpenCode Go, which is off by default: only when you switch it on does Velour
 read OpenCode's own credential file (read-only) and use that key or sign-in to ask OpenCode for its limits. The pictures of people in notifications come from the list of notifications Windows keeps, which
-is only read while the home panel, the pill or login codes need it.
+is only read while the home panel, the pill or login codes need it. Browser bookmarks are off by default: every supported browser has its own switch under the search settings, and only the browsers you explicitly turn on are read. The synced list stays on this PC.
 
 A program in the place of the taskbar sees more than most. None of this leaves your computer:
 
@@ -298,7 +302,8 @@ Where you pay by use there is no share, only what is left. Give that instead, or
 ```
 
 `currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
-service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
+service stand together. An optional `url` (`http://` or `https://`) adds a **Manage** button to that account's AI limits card, opening the
+service's dashboard in your browser; for a script that saves the raw DeepSeek answer, put `url` next to `balance_infos`. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
 [OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
 it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Velour has no place for one,
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Velour does not start

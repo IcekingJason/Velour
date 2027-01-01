@@ -3,6 +3,49 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.3
+
+### New
+
+- **Compact live pill**: *Settings → Islands → Pill → Live activity* can show live states as a compact capsule the height
+  of a round bar button instead of the full pill. Music shows the album cover and live wave; timers and the stopwatch
+  use a turning hollow hand; focus, waiting agents, notifications, screenshots, copied codes, volume, brightness,
+  keyboard layout and small changes each get their own short capsule with an icon and brief text or picture. The full
+  pill remains the default; upright bars keep their short form already.
+- **Your own websites in Search**: *Settings → Start and search → Your sites* adds websites by name, address and
+  optional comma-separated aliases (`[[search.sites]]`). Typing the name, an alias or the domain offers the site with
+  the same forgiving scoring as the built-in shelf; a missing scheme becomes `https://` and only http(s) links stay.
+- **Optional browser bookmark sync, off by default**: *Settings → Start and search → Browser bookmarks* lists Edge,
+  Chrome, Firefox, Brave, Chromium, Vivaldi, Opera, Opera GX, LibreWolf and Waterfox separately. Every browser is off
+  until turned on by hand; only the selected browsers are read, results remain local in `bookmarks.json`, changing the
+  selection clears old data, turning all off removes it, and synced entries appear as **Bookmark** rows.
+- **Manage button for AI limits**: the JSON file or address a script writes may include an optional `url`
+  (`http://` or `https://`) for an account. The AI limits card then shows a **Manage** button opening that provider's
+  dashboard in the default browser; grouped service cards share one button. The example file and the DeepSeek balance
+  script were updated accordingly.
+- **Mobile hotspot client count**: while the hotspot is on, its quick-settings tile shows connected clients over the
+  adapter's maximum (`ClientCount / MaxClientCount`, e.g. `2 / 8`), falling back to the count or `On` if Windows does
+  not provide both numbers, and refreshes every 2 seconds while Quick settings is open.
+
+### Fixed
+
+- **`+` file search works again**: the leading `+` is stripped before querying an indexer, the “files only” flag is
+  passed correctly instead of the old Everything preference, one-letter queries after `+` work, and file results are
+  matched to the current query correctly.
+- **File-search service fallbacks are visible**: when the selected Everything or Arke indexer is missing or not
+  running, a quiet line above the results says so and Windows Search is used. If Windows Search fails too, the user's
+  usual folders (Desktop, Documents, Downloads, Pictures, Music, Videos) are scanned directly for matching names.
+- **Chinese All-apps sections follow the letter**: Windows pinyin headings such as `拼音W` merge into the normal `W`
+  section and jump, instead of forming separate sections.
+- **Touch, pen and touchpad input**: pointer contacts no longer take or release the mouse capture that Windows already
+  handles, slider drags finish on touch-up, and high-resolution/sticky wheel detection keeps touchpad scrolling smooth
+  even when whole-notch deltas arrive; Start follows wheel steps directly without spring drift.
+- **Win key and the Windows Start menu**: `Win` replaces another open panel with Start instead of just closing that
+  panel, the Windows Start menu flashing after `Win` no longer closes our panel, a panel closed by the user is not
+  reopened when the native Start finishes going away, and a shortcut opened meanwhile is not covered by Start.
+- **Compact pill and icon art**: Fluent two-tone path art is used for compact-pill symbols, timers draw their hand
+  with a real cut-out, and the compact pill has its own layout keys for rendering and accessibility.
+
 ## 0.7.2
 
 ### New

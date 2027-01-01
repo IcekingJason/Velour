@@ -278,6 +278,63 @@ const NEW_TEXTS = [
     zhCn: '通过登录任务提前启动并提高进程优先级',
     zhTw: '透過登入工作提前啟動並提高處理程序優先級',
   },
+  // Compact pill: live activity as a short capsule with an icon, short text or picture, and one action.
+  { en: 'Compact pill', zhCn: '紧凑胶囊', zhTw: '緊湊膠囊' },
+  {
+    en: 'Live activity as a short capsule as high as the round bar buttons, with an icon, short text or picture, and one action',
+    zhCn: '实时活动显示为与圆形栏按钮等高的短胶囊，含图标、短文字或图片及一个操作',
+    zhTw: '即時活動顯示為與圓形列按鈕等高的短膠囊，含圖示、短文字或圖片及一個操作',
+  },
+  { en: 'Waiting', zhCn: '等待中', zhTw: '等待中' },
+  { en: 'Full pill', zhCn: '完整胶囊', zhTw: '完整膠囊' },
+  { en: 'Compact capsule', zhCn: '紧凑胶囊', zhTw: '緊湊膠囊' },
+  { en: 'An upright bar already shows the pill in short form.', zhCn: '竖向任务栏的胶囊已经以简短形式显示。', zhTw: '垂直工作列的膠囊已經以簡短形式顯示。' },
+  { en: 'Music in the pill', zhCn: '胶囊中的音乐', zhTw: '膠囊中的音樂' },
+  {
+    en: 'Full shows the title, lyrics and controls; compact shows a short capsule with an icon, a short text or picture',
+    zhCn: '完整模式显示标题、歌词和操作；紧凑模式显示为带图标、短文字或图片的短胶囊',
+    zhTw: '完整模式顯示標題、歌詞與操作；緊湊模式顯示為含圖示、短文字或圖片的短膠囊',
+  },
+  {
+    en: 'The compact pill shows the album cover and live wave; keys, the progress line and lyrics belong to the full pill.',
+    zhCn: '紧凑胶囊显示专辑封面和实时频谱；按键、进度线和歌词仅在完整胶囊中显示。',
+    zhTw: '緊湊膠囊顯示專輯封面與即時頻譜；按鍵、進度線與歌詞僅在完整膠囊中顯示。',
+  },
+  // File search fallback notices, custom sites and opt-in browser bookmark sync.
+  { en: '{} is not running; using Windows Search', zhCn: '{} 未在运行，已改用 Windows 搜索', zhTw: '{} 未在執行，已改用 Windows 搜尋' },
+  { en: '{} was not found; using Windows Search', zhCn: '未找到 {}，已改用 Windows 搜索', zhTw: '找不到 {}，已改用 Windows 搜尋' },
+  { en: 'Windows Search is not running; searching folders directly', zhCn: 'Windows 搜索未在运行，已直接搜索常用文件夹', zhTw: 'Windows 搜尋未在執行，已直接搜尋常用資料夾' },
+  { en: '{} is not running; searching folders directly', zhCn: '{} 未在运行，已直接搜索常用文件夹', zhTw: '{} 未在執行，已直接搜尋常用資料夾' },
+  { en: '{} was not found; searching folders directly', zhCn: '未找到 {}，已直接搜索常用文件夹', zhTw: '找不到 {}，已直接搜尋常用資料夾' },
+  { en: 'File search is off in Settings', zhCn: '文件搜索已在设置中关闭', zhTw: '檔案搜尋已在設定中關閉' },
+  { en: 'Live activity', zhCn: '实时活动', zhTw: '即時活動' },
+  { en: 'Bookmark', zhCn: '书签', zhTw: '書籤' },
+  { en: 'Manage', zhCn: '管理', zhTw: '管理' },
+  { en: 'Your sites', zhCn: '你的网站', zhTw: '你的網站' },
+  {
+    en: "Type a site's name, alias or domain in Search to open it. Your own sites stay on this PC.",
+    zhCn: '在搜索中输入网站名称、别名或域名即可打开。你自己添加的网站只保存在本机。',
+    zhTw: '在搜尋中輸入網站名稱、別名或網域名稱即可開啟。你自己新增的網站只保存在本機。',
+  },
+  { en: 'Aliases (optional)', zhCn: '别名（可选）', zhTw: '別名（選填）' },
+  { en: 'Separated by commas; a site opens by name, alias or domain', zhCn: '用逗号分隔；可通过名称、别名或域名打开网站', zhTw: '以逗號分隔；可透過名稱、別名或網域名稱開啟網站' },
+  { en: 'Add site', zhCn: '添加网站', zhTw: '新增網站' },
+  { en: 'Opens at its address when you type its name, alias or domain', zhCn: '输入名称、别名或域名时打开该网站', zhTw: '輸入名稱、別名或網域名稱時開啟該網站' },
+  { en: 'That site is already there', zhCn: '这个网站已经添加过了', zhTw: '這個網站已經新增過了' },
+  { en: 'Browser bookmarks', zhCn: '浏览器书签', zhTw: '瀏覽器書籤' },
+  { en: 'Sync browser bookmarks', zhCn: '同步浏览器书签', zhTw: '同步瀏覽器書籤' },
+  {
+    en: 'Reads favorites from Edge, Chrome, Firefox and others on this PC; off by default, nothing is sent anywhere',
+    zhCn: '读取本机 Edge、Chrome、Firefox 等浏览器的收藏夹；默认关闭，不会发送到任何地方',
+    zhTw: '讀取本機 Edge、Chrome、Firefox 等瀏覽器的我的最愛；預設關閉，不會傳送到任何地方',
+  },
+  { en: 'No browser bookmarks found yet.', zhCn: '尚未找到浏览器书签。', zhTw: '尚未找到瀏覽器書籤。' },
+  { en: 'Browser bookmarks synced: {}', zhCn: '已同步浏览器书签：{} 条', zhTw: '已同步瀏覽器書籤：{} 條' },
+  {
+    en: 'Each browser is off by default. Turn on only the browsers you want Velour to read bookmarks from; nothing leaves this PC.',
+    zhCn: '每个浏览器默认关闭。只打开你允许 Velour 读取书签的浏览器；所有内容都不会离开本机。',
+    zhTw: '每個瀏覽器預設關閉。只開啟你允許 Velour 讀取書籤的瀏覽器；所有內容都不會離開本機。',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

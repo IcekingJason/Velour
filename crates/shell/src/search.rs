@@ -233,6 +233,8 @@ fn tint_of(kind: &str) -> Tint {
         Tint::Violet
     } else if is("Web") {
         Tint::Neutral
+    } else if is("Bookmark") {
+        Tint::Cool
     } else {
         Tint::Accent
     }
@@ -714,14 +716,30 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let matched = sites::matches(q, 4);
     let url = search::as_url(q);
     let url_host = url.as_deref().map(sites::host_of);
-    let same_as_site = matched.iter().any(|(i, _)| url_host.as_deref() == Some(sites::host_of(sites::SITES[*i].url).as_str()));
+    let mut site_urls: Vec<String> = vec![];
     for (i, score) in matched {
         let s = &sites::SITES[i];
         let host = sites::host_of(s.url);
         let mut h = hit(s.name, &host, IconRef::Site(s.url.into()), tr("Site"), Act::Url(s.url.into()), score);
         h.more = vec![(g::COPY, tr("Copy the link"), Act::Copy(s.url.into()))];
-        v.push(h);
+        push_site(&mut v, &mut site_urls, h);
     }
+    // Websites the user added in Settings, and favorites synced from browsers when that option is on.
+    for (i, score) in sites::matches_links(q, &st.cfg.search.sites, 4) {
+        let s = &st.cfg.search.sites[i];
+        let mut h = hit(&s.name, &sites::host_of(&s.url), IconRef::Site(s.url.clone()), tr("Site"), Act::Url(s.url.clone()), score);
+        h.more = vec![(g::COPY, tr("Copy the link"), Act::Copy(s.url.clone()))];
+        push_site(&mut v, &mut site_urls, h);
+    }
+    if !st.cfg.search.bookmark_browsers.is_empty() {
+        for (i, score) in sites::matches_links(q, &st.bookmarks, 4) {
+            let s = &st.bookmarks[i];
+            let mut h = hit(&s.name, &sites::host_of(&s.url), IconRef::Site(s.url.clone()), tr("Bookmark"), Act::Url(s.url.clone()), score - 15);
+            h.more = vec![(g::COPY, tr("Copy the link"), Act::Copy(s.url.clone()))];
+            push_site(&mut v, &mut site_urls, h);
+        }
+    }
+    let same_as_site = url_host.as_deref().is_some_and(|host| site_urls.iter().any(|u| sites::host_of(u) == host));
     if let Some(u) = url.filter(|_| !same_as_site) {
         let mut h = hit(q, tr("Open in the browser"), IconRef::Site(u.clone()), tr("Web"), Act::Url(u.clone()), 940);
         h.more = vec![];
@@ -744,10 +762,22 @@ pub fn habit(h: &Hit) -> Option<&str> {
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
+/// Puts a site into the list once per address, so a bookmark of a site already on the shelf does not repeat it.
+fn push_site(v: &mut Vec<Hit>, seen: &mut Vec<String>, h: Hit) {
+    if let Act::Url(u) = &h.act {
+        let key = u.to_ascii_lowercase();
+        if seen.contains(&key) {
+            return;
+        }
+        seen.push(key);
+    }
+    v.push(h);
+}
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    let files_only = search::file_only(query).is_some();
+    if !v.is_empty() || files_only {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -962,6 +992,27 @@ mod tests {
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn own_sites_and_bookmarks_are_found() {
+        let mut st = state();
+        st.cfg.search.sites.push(smooth_core::sites::SiteLink::build("Rust Docs", "docs.rs", "rs").unwrap());
+        assert_eq!(results(&st, "rs")[0].title, "Rust Docs");
+        // Bookmarks only count after the user turned syncing on.
+        st.bookmarks.push(smooth_core::sites::SiteLink { name: "My Board".into(), url: "https://trello.com/b/x".into(), aliases: vec![], tags: vec![] });
+        assert!(!results(&st, "my board").iter().any(|h| h.kind == tr("Bookmark")));
+        st.cfg.search.bookmark_browsers = vec!["firefox".into()];
+        let hit = results(&st, "my board").into_iter().find(|h| h.title == "My Board").unwrap();
+        assert_eq!(hit.kind, tr("Bookmark"));
+        assert!(matches!(&hit.act, Act::Url(u) if u == "https://trello.com/b/x"));
+    }
+    #[test]
+    fn refresh_in_file_mode_keeps_the_files() {
+        let st = state();
+        let mut prev = vec![file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false })];
+        prev.extend(results(&st, "+notes"));
+        let after = refresh(&st, "+notes", &prev);
+        assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
     }
     #[test]
     fn the_web_is_always_an_option() {

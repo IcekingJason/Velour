@@ -15,6 +15,7 @@ use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
+use smooth_core::sites::SiteLink;
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -211,6 +212,10 @@ pub enum Field {
     EngineKey,
     EngineName,
     EngineUrl,
+    /// A website the user adds to Search: its name, address and aliases.
+    SiteName,
+    SiteUrl,
+    SiteAlias,
     /// The search in the settings.
     Find,
 }
@@ -426,6 +431,8 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
+    /// Put away the screenshot the pill is offering.
+    ShotDismiss,
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
@@ -542,6 +549,16 @@ pub enum Tint {
     Violet,
     /// The second family, between warm and mint: folders and files in Start, timers in Home.
     Lime,
+}
+
+/// What the last file search had to say about the service behind it. Shown above the results instead of failing
+/// silently when a chosen indexer is not running and another one answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileNotice {
+    /// The chosen indexer could not answer and Windows Search did. `missing`: it is not installed here.
+    Fallback { chosen: String, missing: bool },
+    /// Neither the chosen indexer nor Windows Search could answer; the user's own folders were scanned directly.
+    Local { chosen: String, missing: bool },
 }
 
 #[derive(Clone)]
@@ -911,6 +928,10 @@ pub struct State {
     pub recent: Vec<(String, String)>,
     /// The last results applied from Search, newest first (at most `smooth_core::search::HISTORY_MAX`).
     pub search_history: Vec<crate::search::HistoryItem>,
+    /// Why the latest file search used a fallback, if it did.
+    pub file_notice: Option<FileNotice>,
+    /// Bookmarks synced from browsers, only when the user switched that on.
+    pub bookmarks: Vec<SiteLink>,
     pub timer: Option<Timer>,
     /// The words `suggest` was last asked for, and what Bing said.
     pub suggest: Option<(String, Vec<String>)>,
@@ -1146,6 +1167,8 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             search_history: vec![],
+            file_notice: None,
+            bookmarks: vec![],
             timer: None,
             suggest: None,
             module: None,

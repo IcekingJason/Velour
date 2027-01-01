@@ -369,7 +369,8 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     // Some languages need a little more room. Smaller letters are a little wider in proportion.
     let size = (10.8 * (name.w - 1.0) / ui.p.measure(short, 10.8, 400)).clamp(9.6, 10.8);
     ui.center(short, name, size, 400, if lit { ink } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
+    let spoken = if t == Tile::Hotspot && label != tr("Mobile hotspot") { format!("{}: {label}", tr("Mobile hotspot")) } else { label.to_string() };
+    let s = ui.spot(r, &spoken, 15.0, act);
     s.alt = page(t);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -436,9 +437,21 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
     }
 }
 
+/// The label of the hotspot tile while it is on: connected clients over the adapter's maximum, or just the count
+/// when Windows does not tell the maximum.
+fn hotspot_label(status: Hotspot) -> Option<String> {
+    match status {
+        Hotspot::On { clients: Some(clients), max: Some(max) } => Some(format!("{clients} / {max}")),
+        Hotspot::On { clients: Some(clients), max: None } => Some(clients.to_string()),
+        Hotspot::On { .. } => Some(tr("On").to_string()),
+        _ => None,
+    }
+}
+
 fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (st, dark) = (ui.st, ui.c.dark);
     let (mut glyph, mut name) = tile(t);
+    let mut shown: Option<String> = None;
     let (on, act) = match t {
         Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         Tile::Focus => {
@@ -456,7 +469,10 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Airplane => (st.net.airplane, st.net.airplane.map_or(page(t), |on| Act::Airplane(!on))),
         Tile::Hotspot => match st.hotspot {
             Hotspot::Unavailable => (None, Act::Url(smooth_platform::hotspot::PAGE.into())),
-            Hotspot::On => (Some(true), Act::Hotspot(false)),
+            Hotspot::On { .. } => {
+                shown = hotspot_label(st.hotspot);
+                (Some(true), Act::Hotspot(false))
+            }
             Hotspot::Off => (Some(false), Act::Hotspot(true)),
             Hotspot::Busy => (Some(false), Act::None),
         },
@@ -479,7 +495,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Accessibility => (None, page(t)),
         _ => return,
     };
-    small(ui, r, t, glyph, name, on, act);
+    small(ui, r, t, glyph, shown.as_deref().unwrap_or(name), on, act);
 }
 
 fn small_tiles(ui: &mut Ui, mut a: Rect) {
@@ -1081,6 +1097,15 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hotspot_tile_shows_connected_clients_when_on() {
+        assert_eq!(hotspot_label(Hotspot::On { clients: Some(2), max: Some(8) }).as_deref(), Some("2 / 8"));
+        assert_eq!(hotspot_label(Hotspot::On { clients: Some(0), max: None }).as_deref(), Some("0"));
+        assert_eq!(hotspot_label(Hotspot::On { clients: None, max: None }).as_deref(), Some("On"));
+        assert_eq!(hotspot_label(Hotspot::Off), None);
+        assert_eq!(hotspot_label(Hotspot::Unavailable), None);
+    }
 
     #[test]
     fn every_paired_device_answers_a_click() {

@@ -491,6 +491,23 @@ fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
     h.cut_left(9.0);
     (h, q)
 }
+/// A compact "Manage" button at the right end of a card header, when the user's script gave a dashboard link.
+fn manage(ui: &mut Ui, h: &mut Rect, url: &str) {
+    if url.is_empty() || h.w < 110.0 {
+        return;
+    }
+    let label = tr("Manage");
+    let w = ui.p.measure(label, 11.5, 600) + 20.0;
+    if h.w < w + 50.0 {
+        return;
+    }
+    let r = rect(h.right() - w, h.cy() - 11.0, w, 22.0);
+    ui.p.fill(r, 11.0, ui.c.track);
+    ui.center(label, r, 11.5, 600, ui.c.text);
+    ui.spot(r, label, 11.0, Act::Url(url.to_string()));
+    h.cut_right(w + 8.0);
+}
+
 fn old(st: &State, p: &Plan, now: i64) -> Option<(String, smooth_core::color::Color)> {
     if st.found.opencode_stale.iter().any(|id| id == &p.id) {
         return Some((tr("Updated {}").replace("{}", &seen_time(st, p.seen)), st.pal.warn));
@@ -513,6 +530,9 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     let (mut head, mut q) = service(ui, r, &group[0].maker);
+    if let Some(url) = group.iter().find_map(|p| (!p.url.is_empty()).then_some(p.url.as_str())) {
+        manage(ui, &mut head, url);
+    }
     let named = named(group);
     if !named {
         rest(ui, &mut head, group[0], 14.0);
@@ -562,6 +582,7 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     let (mut h, mut q) = service(ui, r, &p.maker);
+    manage(ui, &mut h, &p.url);
     if let Some((old, col)) = old(st, p, now) {
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, col);
@@ -869,6 +890,30 @@ mod tests {
         st.accounts = vec![plan("Claude", "Claude", 3), plan("Codex", "Codex", 2), plan("Claude work", "Claude", 2)];
         assert_eq!(groups(&st).iter().map(|g| (g[0].maker.as_str(), g.len(), named(g))).collect::<Vec<_>>(), [("Claude", 2, true), ("Codex", 1, false)]);
         assert_eq!(plans_height(&st), 2.0 * (26.0 + HEAD) + GAP + 2.0 * LINE + 4.0 * PAIR + NEXT);
+    }
+
+    #[test]
+    fn a_dashboard_link_adds_a_manage_button() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
+        let account =
+            |url: &str| Plan { id: "deepseek".into(), name: "DeepSeek".into(), maker: "DeepSeek".into(), balance: smooth_core::usage::Money::new(1.5, "CNY"), url: url.into(), ..Default::default() };
+        // A single card: the Manage button opens the dashboard the script named.
+        st.accounts = vec![account("https://platform.deepseek.com/usage")];
+        let p = st.accounts[0].clone();
+        let out = easel.draw(&st, ctx, (404.0, 140.0), |ui| plan(ui, rect(0.0, 0.0, 404.0, 120.0), &p));
+        let manage = out.spots.iter().find(|s| s.label == tr("Manage")).expect("Manage button");
+        assert!(matches!(&manage.act, Act::Url(u) if u == "https://platform.deepseek.com/usage"));
+        // Without a link there is no button.
+        st.accounts = vec![account("")];
+        let p = st.accounts[0].clone();
+        let out = easel.draw(&st, ctx, (404.0, 140.0), |ui| plan(ui, rect(0.0, 0.0, 404.0, 120.0), &p));
+        assert!(!out.spots.iter().any(|s| s.label == tr("Manage")));
+        // Grouped accounts share one Manage button for the service.
+        let p = account("https://platform.deepseek.com/usage");
+        let out = easel.draw(&st, ctx, (404.0, 140.0), |ui| group(ui, rect(0.0, 0.0, 404.0, 120.0), &[&p]));
+        assert_eq!(out.spots.iter().filter(|s| s.label == tr("Manage")).count(), 1);
     }
 
     #[test]

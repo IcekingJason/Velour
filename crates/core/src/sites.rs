@@ -1,6 +1,7 @@
 //! Sites people type by name: aliases, tags, domains and forgiving spelling.
 //!
 //! Everything here is decided without Windows and tested; the shell turns the matches into hits.
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
@@ -10,6 +11,98 @@ pub struct Site {
     pub aliases: &'static [&'static str],
     /// What it is about: "video", "视频", "开发".
     pub tags: &'static [&'static str],
+}
+
+/// Browser bookmark sources a user may switch on, one by one. Every one is off by default.
+pub const BOOKMARK_SOURCES: &[(&str, &str)] = &[
+    ("edge", "Microsoft Edge"),
+    ("chrome", "Google Chrome"),
+    ("firefox", "Firefox"),
+    ("brave", "Brave"),
+    ("chromium", "Chromium"),
+    ("vivaldi", "Vivaldi"),
+    ("opera", "Opera"),
+    ("opera-gx", "Opera GX"),
+    ("librewolf", "LibreWolf"),
+    ("waterfox", "Waterfox"),
+];
+
+/// A site the user added, or one synced from a browser's bookmarks. Unlike [`Site`] it owns its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteLink {
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+/// Why a site typed into the settings cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteError {
+    /// No address, or one that is not http(s).
+    Address,
+}
+
+impl SiteLink {
+    /// Checks a site typed into the settings and tidies it. A missing scheme becomes `https://`; an empty name
+    /// becomes the host; aliases may be separated by commas, semicolons or `、`.
+    pub fn build(name: &str, url: &str, aliases: &str) -> Result<SiteLink, SiteError> {
+        let mut url = url.trim().to_string();
+        if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(SiteError::Address);
+        }
+        let low = url.to_ascii_lowercase();
+        if !low.starts_with("http://") && !low.starts_with("https://") {
+            if low.contains("://") {
+                return Err(SiteError::Address);
+            }
+            // Anything before a slash that has a colon must have a numeric port there, not another scheme.
+            let authority = url.split(['/', '?', '#']).next().unwrap_or("");
+            if let Some((host, port)) = authority.rsplit_once(':') {
+                if host.is_empty() || port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(SiteError::Address);
+                }
+            }
+            url = format!("https://{url}");
+        }
+        let Some(origin) = origin_of(&url) else { return Err(SiteError::Address) };
+        let host = origin.strip_prefix("https://").unwrap_or("");
+        if host.is_empty() || host.starts_with('.') || host.ends_with('.') {
+            return Err(SiteError::Address);
+        }
+        let name = name.trim().chars().take(60).collect::<String>();
+        let name = if name.is_empty() { host_of(&origin) } else { name };
+        let aliases = aliases.split([',', '，', ';', '；', '、']).map(|s| s.trim().chars().take(40).collect::<String>()).filter(|s| !s.is_empty()).fold(Vec::<String>::new(), |mut v, s| {
+            if !v.iter().any(|x| x.eq_ignore_ascii_case(&s)) && !s.eq_ignore_ascii_case(&name) {
+                v.push(s);
+            }
+            v
+        });
+        Ok(SiteLink { name, url, aliases, tags: vec![] })
+    }
+
+    /// Trims what was read from the settings or a browser profile and drops entries that cannot be opened.
+    pub fn tidy(&mut self) -> bool {
+        self.name = self.name.trim().chars().take(80).collect();
+        self.url = self.url.trim().to_string();
+        let Some(origin) = origin_of(&self.url) else { return false };
+        if self.name.is_empty() {
+            self.name = host_of(&origin);
+        }
+        self.aliases.retain(|a| !a.trim().is_empty());
+        for a in &mut self.aliases {
+            *a = a.trim().to_string();
+        }
+        self.aliases.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        self.tags.retain(|t| !t.trim().is_empty());
+        for t in &mut self.tags {
+            *t = t.trim().to_string();
+        }
+        self.tags.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        true
+    }
 }
 
 /// The shelf. Order breaks ties between equal scores.
@@ -107,11 +200,21 @@ fn fuzzy(input: &str, candidate: &str) -> bool {
 ///
 /// Exact name 985, prefix 880, domain 860, contained 780, a typo away 700, a tag 500.
 pub fn score(q: &str, s: &Site) -> Option<i32> {
+    score_parts(q, s.name, s.url, s.aliases.iter().copied(), s.tags.iter().copied())
+}
+
+/// How well a site of the user's or a bookmark fits what was typed. Same rule as the built-in shelf.
+pub fn score_link(q: &str, s: &SiteLink) -> Option<i32> {
+    score_parts(q, &s.name, &s.url, s.aliases.iter().map(String::as_str), s.tags.iter().map(String::as_str))
+}
+
+fn score_parts<'a, 'b>(q: &str, name: &str, url: &str, aliases: impl IntoIterator<Item = &'a str>, tags: impl IntoIterator<Item = &'b str>) -> Option<i32> {
     let q = norm(q);
     if q.is_empty() {
         return None;
     }
-    let names = std::iter::once(s.name).chain(s.aliases.iter().copied()).map(norm).collect::<Vec<_>>();
+    let mut names = vec![norm(name)];
+    names.extend(aliases.into_iter().map(norm));
     let mut best: Option<i32> = None;
     let mut raise = |v: i32| best = Some(best.map_or(v, |b: i32| b.max(v)));
     if names.contains(&q) {
@@ -123,10 +226,10 @@ pub fn score(q: &str, s: &Site) -> Option<i32> {
     } else if names.iter().any(|n| fuzzy(&q, n)) {
         raise(700);
     }
-    if host_of(s.url).starts_with(&q) {
+    if host_of(url).starts_with(&q) {
         raise(860);
     }
-    if q.chars().count() >= 2 && s.tags.iter().any(|t| norm(t).contains(&q) || q.contains(&norm(t))) {
+    if q.chars().count() >= 2 && tags.into_iter().any(|t| norm(t).contains(&q) || q.contains(&norm(t))) {
         raise(500);
     }
     // A long name typed in full but with a letter too many still counts as a match for the site.
@@ -136,6 +239,14 @@ pub fn score(q: &str, s: &Site) -> Option<i32> {
 /// The best sites for `q`, at most `max`, best first; ties keep the order of the shelf.
 pub fn matches(q: &str, max: usize) -> Vec<(usize, i32)> {
     let mut v: Vec<(usize, i32)> = SITES.iter().enumerate().filter_map(|(i, s)| score(q, s).map(|sc| (i, sc))).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v.truncate(max);
+    v
+}
+
+/// The best of sites the user added or synced from a browser, at most `max`, best first; ties keep their order.
+pub fn matches_links(q: &str, links: &[SiteLink], max: usize) -> Vec<(usize, i32)> {
+    let mut v: Vec<(usize, i32)> = links.iter().enumerate().filter_map(|(i, s)| score_link(q, s).map(|sc| (i, sc))).collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     v.truncate(max);
     v
@@ -168,6 +279,24 @@ mod tests {
         assert_eq!(edit_distance("youutbe", "youtube"), 1);
         assert_eq!(edit_distance("githbu", "github"), 1);
     }
+    #[test]
+    fn own_sites_validate_and_match_links() {
+        let docs = SiteLink::build("Rust Docs", "docs.rs/std", "rd, rust docs").unwrap();
+        assert_eq!(docs.url, "https://docs.rs/std");
+        // An alias that repeats the name adds nothing and is left out.
+        assert_eq!(docs.aliases, ["rd"]);
+        assert_eq!(SiteLink::build("", "github.com", "").unwrap().name, "github.com");
+        // A missing scheme gets https; other schemes and junk are refused.
+        assert_eq!(SiteLink::build("x", "ftp://example.com", ""), Err(SiteError::Address));
+        assert_eq!(SiteLink::build("x", "javascript:alert(1)", ""), Err(SiteError::Address));
+        assert_eq!(SiteLink::build("x", "", ""), Err(SiteError::Address));
+        let links = vec![docs];
+        assert_eq!(matches_links("rd", &links, 4).len(), 1);
+        assert_eq!(matches_links("rust docs", &links, 4).len(), 1);
+        assert_eq!(matches_links("docs.rs", &links, 4).len(), 1);
+        assert!(matches_links("zzzz", &links, 4).is_empty());
+    }
+
     #[test]
     fn domains_and_ranking() {
         assert_eq!(host_of("https://www.youtube.com/watch?v=1"), "youtube.com");

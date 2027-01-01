@@ -203,7 +203,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                         String::new()
                     }
                 }
-            } + if st.pill_lies(monitor) { " lies" } else { "" },
+            } + if st.pill_lies(monitor) { " lies" } else { "" }
+                + if st.cfg.pill.compact { " compact" } else { "" },
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),

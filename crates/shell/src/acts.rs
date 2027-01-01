@@ -501,6 +501,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
+            Act::ShotDismiss => self.drop_shot(),
             Act::Unfold(from) => {
                 self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
                 self.dirty |= topic::NOTES;
@@ -585,7 +586,7 @@ impl App {
             }
             Act::Hotspot(on) => {
                 self.st.net.hotspot = Some(on);
-                if matches!(self.st.hotspot, hotspot::Status::On | hotspot::Status::Off) {
+                if matches!(self.st.hotspot, hotspot::Status::On { .. } | hotspot::Status::Off) {
                     self.st.hotspot = hotspot::Status::Busy;
                     jobs::set_hotspot(&self.link, on);
                 }
@@ -1290,6 +1291,30 @@ impl App {
                     }
                     Err(smooth_core::search::EngineError::Keyword) => self.say(tr("Keyword must be one word without a leading sign"), &key),
                     Err(smooth_core::search::EngineError::Address) => self.say(tr("Address must start with http:// or https://"), &url),
+                }
+            }
+            Field::SiteName | Field::SiteUrl | Field::SiteAlias => {
+                let (name, url, aliases) = (self.st.draft(Field::SiteName).trim().to_string(), self.st.draft(Field::SiteUrl).trim().to_string(), self.st.draft(Field::SiteAlias).trim().to_string());
+                if name.is_empty() && url.is_empty() && aliases.is_empty() {
+                    return;
+                }
+                match smooth_core::sites::SiteLink::build(&name, &url, &aliases) {
+                    Ok(site) => {
+                        if self.st.cfg.search.sites.iter().any(|s| s.url.eq_ignore_ascii_case(&site.url)) {
+                            self.say(tr("That site is already there"), &site.url);
+                        } else {
+                            for f in [Field::SiteName, Field::SiteUrl, Field::SiteAlias] {
+                                self.st.drafts.insert(f, TextBox::default());
+                            }
+                            self.set_field(None);
+                            self.set(|c| c.search.sites.push(site));
+                            if self.refresh_search() {
+                                self.dirty |= topic::SEARCH;
+                            }
+                            self.dirty |= topic::EDIT | topic::VIEW;
+                        }
+                    }
+                    Err(smooth_core::sites::SiteError::Address) => self.say(tr("Address must start with http:// or https://"), &url),
                 }
             }
         }

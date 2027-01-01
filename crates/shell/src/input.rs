@@ -146,8 +146,8 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y) => self.press(h, b, x, y),
-            Ev::Release(h, b, x, y) => self.release(h, b, x, y),
+            Ev::Press(h, b, x, y) => self.press(h, b, x, y, false),
+            Ev::Release(h, b, x, y) => self.release(h, b, x, y, false),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
@@ -631,12 +631,15 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    /// `pointer`: a touch or pen contact, which Windows has already captured, so only the mouse needs mouse capture.
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, pointer: bool) {
         let Some(n) = self.index(h) else { return };
         self.dropping = false;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
             // Any other button means "never mind".
-            win::capture(None);
+            if !pointer {
+                win::capture(None);
+            }
             return self.let_go();
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -665,7 +668,9 @@ impl App {
         }
         if beside(self.panel(), hit) {
             self.end_switch(true);
-            win::capture(Some(h));
+            if !pointer {
+                win::capture(Some(h));
+            }
             self.grab = Grab::Beside;
             return;
         }
@@ -690,7 +695,9 @@ impl App {
             return;
         };
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
-            win::capture(Some(h));
+            if !pointer {
+                win::capture(Some(h));
+            }
             self.grab = Grab::Scroll(slot, d);
             return self.scroll_to(n, slot, y - d);
         }
@@ -701,7 +708,9 @@ impl App {
                 if wins::foreground() != h {
                     self.keep_open(h);
                 }
-                win::capture(Some(h));
+                if !pointer {
+                    win::capture(Some(h));
+                }
                 self.grab = Grab::Sheet((x, y), self.st.settings_at);
                 return;
             }
@@ -711,7 +720,9 @@ impl App {
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
-                    win::capture(Some(h));
+                    if !pointer {
+                        win::capture(Some(h));
+                    }
                     self.grab = Grab::Rim(i, x, y);
                 }
             }
@@ -733,7 +744,9 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
-        win::capture(Some(h));
+        if !pointer {
+            win::capture(Some(h));
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -785,7 +798,7 @@ impl App {
         }
     }
 
-    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32, pointer: bool) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
@@ -794,7 +807,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
-        win::capture(None);
+        if !pointer {
+            win::capture(None);
+        }
         match grab {
             Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
@@ -846,7 +861,11 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, r, thick) => {
+                // A finger can lift with the last point of the drag only in the Up report.
+                self.slide(&s, r, thick, x);
+                self.slide_end(&s);
+            }
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Start { win, .. } => {
                 self.cancel(Tick::StartGroup);
@@ -1456,6 +1475,9 @@ impl App {
                 }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.st.hit_action = None;
+                if q.is_empty() {
+                    self.st.file_notice = None;
+                }
                 if smooth_core::search::suggestions(&q).is_some_and(|r| !r.is_empty()) && self.st.cfg.search.suggest {
                     self.later(Tick::Suggest, 180);
                 }
@@ -1893,10 +1915,10 @@ impl App {
 
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
-        let toggle = |a: &mut App, w: What, any: bool| {
+        let toggle = |a: &mut App, w: What| {
             let here = a.here();
             let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
-            match answer(open, &w, here, any) {
+            match answer(open, &w, here) {
                 Answer::Close => a.close(true),
                 Answer::Open => a.open(w, Some(here), None),
                 Answer::Move => {
@@ -1910,7 +1932,8 @@ impl App {
         };
         match k {
             Key::Language => self.look_at_keyboard(),
-            Key::Win => toggle(self, What::Start, true),
+            // Win only closes Start itself; another panel gives way to Start instead of vanishing.
+            Key::Win => toggle(self, What::Start),
             Key::System => {
                 let here = self.here();
                 if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System) && m.monitor == here) {
@@ -1930,10 +1953,10 @@ impl App {
                     self.open_menu(What::Menu(Menu::System), here, r.cx(), r.cy());
                 }
             }
-            Key::Search => toggle(self, What::Search, false),
-            Key::Clips => toggle(self, What::Clips, false),
-            Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
-            Key::Quick => toggle(self, What::Quick(Quick::Main), false),
+            Key::Search => toggle(self, What::Search),
+            Key::Clips => toggle(self, What::Clips),
+            Key::Sound => toggle(self, What::Quick(Quick::Sound)),
+            Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Notifications => {
                 if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
                     self.st.month = false;
@@ -1944,7 +1967,7 @@ impl App {
                     self.open(What::Home, Some(self.here()), None);
                 } else {
                     self.st.tab = Tab::Notes;
-                    toggle(self, What::Home, false);
+                    toggle(self, What::Home);
                 }
             }
             Key::Tray => {
@@ -2216,7 +2239,7 @@ impl App {
                 match step {
                     Step::Nothing => {}
                     Step::Take => {
-                        self.press(h, Button::Left, from.0, from.1);
+                        self.press(h, Button::Left, from.0, from.1, true);
                         self.moved(h, sx, sy);
                     }
                     Step::Follow => self.moved(h, sx, sy),
@@ -2238,7 +2261,7 @@ impl App {
                         }
                     }
                     Lift::Drop => {
-                        self.release(h, Button::Left, sx, sy);
+                        self.release(h, Button::Left, sx, sy, true);
                         self.gone(h);
                     }
                     Lift::Push(speed) => _ = on.is_some_and(|(slot, _)| self.pull(n, slot, start, Pull::Push(speed))),
@@ -2272,7 +2295,6 @@ impl App {
         self.finger_feels(None);
         self.finger = None;
         if dragging {
-            win::capture(None);
             self.let_go();
             self.gone(win);
         }
@@ -2287,8 +2309,8 @@ impl App {
         }
     }
     fn click(&mut self, h: isize, button: Button, (x, y): (i32, i32)) {
-        self.press(h, button, x, y);
-        self.release(h, button, x, y);
+        self.press(h, button, x, y, true);
+        self.release(h, button, x, y, true);
         self.gone(h);
     }
     /// Nobody is pointing any more.
@@ -2508,10 +2530,11 @@ enum Answer {
     /// What is open is on another screen than the pointer.
     Move,
 }
-/// `open`: the panel that is open and its screen. `any`: the key closes every panel, not only its own.
-fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> Answer {
+/// `open`: the panel that is open and its screen. A key closes only its own panel on the screen the pointer is on;
+/// another panel gives way to the one the key asks for.
+fn answer(open: Option<(&What, isize)>, key: &What, here: isize) -> Answer {
     match open {
-        Some((w, _)) if !any && w != key => Answer::Open,
+        Some((w, _)) if w != key => Answer::Open,
         Some((_, screen)) if screen == here => Answer::Close,
         Some(_) => Answer::Move,
         None => Answer::Open,
@@ -2604,14 +2627,14 @@ mod tests {
     #[test]
     fn a_key_opens_its_panel_where_the_pointer_is() {
         let (start, home, clips) = (What::Start, What::Home, What::Clips);
-        assert_eq!(answer(None, &start, 1, true), Answer::Open);
-        assert_eq!(answer(Some((&start, 1)), &start, 1, true), Answer::Close);
-        assert_eq!(answer(Some((&start, 1)), &start, 2, true), Answer::Move);
-        // The Windows key closes whatever is open, but only on its own screen.
-        assert_eq!(answer(Some((&home, 1)), &start, 1, true), Answer::Close);
-        assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
-        assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
-        assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+        assert_eq!(answer(None, &start, 1), Answer::Open);
+        assert_eq!(answer(Some((&start, 1)), &start, 1), Answer::Close);
+        assert_eq!(answer(Some((&start, 1)), &start, 2), Answer::Move);
+        // Win closes Start itself, but opens Start in place of another panel instead of just closing that panel.
+        assert_eq!(answer(Some((&home, 1)), &start, 1), Answer::Open);
+        assert_eq!(answer(Some((&home, 1)), &start, 2), Answer::Open);
+        assert_eq!(answer(Some((&start, 1)), &clips, 1), Answer::Open);
+        assert_eq!(answer(Some((&clips, 1)), &clips, 2), Answer::Move);
     }
 
     #[test]

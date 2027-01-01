@@ -61,12 +61,25 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
 /// A heading of All apps, named and ordered by Windows' own Start collation for the interface language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Heading {
-    /// Shown above its section, e.g. `A`, `#`, `拼音W`, `あ`, `漢字`.
+    /// Shown above its section, e.g. `A`, `#`, `W` (even for Chinese pinyin), `あ`, `漢字`.
     label: String,
     /// Windows' grouping label; the part before `/` is shown for aliases such as `漢字/汉字`.
     raw: String,
     /// Position in Windows' character groupings.
     order: usize,
+}
+
+/// The ASCII letter a Windows grouping label stands for. Chinese collation labels Chinese apps `拼音W`, and those
+/// belong in the same A-Z section as names that begin with W, not in a section of their own.
+fn merged_letter(raw: &str) -> Option<char> {
+    let label = raw.split('/').next().unwrap_or(raw).trim();
+    let mut chars = label.chars();
+    let last = chars.next_back()?;
+    if !last.is_ascii_alphabetic() {
+        return None;
+    }
+    let prefix = chars.as_str();
+    (prefix.is_empty() || !prefix.chars().any(|c| c.is_ascii())).then_some(last.to_ascii_uppercase())
 }
 
 fn fallback_order(raw: &str) -> usize {
@@ -94,6 +107,8 @@ fn heading_in(name: &str, lang: &str) -> Heading {
             smooth_platform::util::character_group(c, lang).filter(|s| !s.is_empty()).unwrap_or_else(|| if c.is_alphabetic() { c.to_uppercase().next().unwrap_or(c).to_string() } else { "#".into() })
         }
     };
+    // Pinyin headings from Windows (`拼音W`) are letters of the same alphabet, not a separate script.
+    let raw = merged_letter(&raw).map_or(raw, |letter| letter.to_string());
     let label = raw.split('/').next().unwrap_or(&raw).trim();
     let label = if label.is_empty() { raw.clone() } else { label.to_string() };
     let order = smooth_platform::util::character_group_index(lang, &raw).unwrap_or_else(|| fallback_order(&raw));
@@ -238,7 +253,7 @@ pub fn sections(st: &State) -> Vec<(String, f32)> {
 pub fn letters(st: &State) -> Vec<(char, f32)> {
     sections(st).into_iter().filter_map(|(l, y)| nav_letter(&l).map(|c| (c, y))).collect()
 }
-/// The first section whose heading is not `#` or an ASCII letter, such as Chinese pinyin, kana or Cyrillic.
+/// The first section whose heading is not `#` or an ASCII letter, such as kana, Hangul or Cyrillic.
 pub fn first_other(st: &State) -> Option<String> {
     sections(st).into_iter().find(|(l, _)| nav_letter(l).is_none()).map(|(l, _)| l)
 }
@@ -916,7 +931,11 @@ mod tests {
 
     #[test]
     fn non_latin_apps_follow_windows_start_collation() {
-        assert_eq!(heading_in("微信", "zh-CN").label, "拼音W");
+        let wechat = heading_in("微信", "zh-CN");
+        let word = heading_in("Word", "zh-CN");
+        assert_eq!(wechat.label, "W", "pinyin belongs in the letter section, not a pinyin section");
+        assert_eq!((wechat.order, wechat.label.clone()), (word.order, word.label.clone()));
+        assert_eq!(heading_in("淘宝", "zh-CN").label, "T");
         assert_eq!(heading_in("あいう", "ja-JP").label, "あ");
         assert_eq!(heading_in("微信", "en-US").label, "漢字");
         assert_eq!(heading_in("7-Zip", "zh-CN").label, "#");
@@ -925,7 +944,13 @@ mod tests {
         let labels: std::collections::HashSet<_> = ["微信", "淘宝", "支付宝", "百度", "腾讯", "抖音"].into_iter().map(|n| heading_in(n, "zh-CN").label).collect();
         assert!(labels.len() > 1, "different pinyin initials belong in different sections: {labels:?}");
         assert!(heading_in("7-Zip", "zh-CN").order < heading_in("Alpha", "zh-CN").order);
-        assert!(heading_in("Alpha", "zh-CN").order < heading_in("微信", "zh-CN").order);
+        assert!(heading_in("Alpha", "zh-CN").order < word.order && word.order < heading_in("Zeta", "zh-CN").order);
+        // Sorting and grouping use the same key, so `微信` and `Word` share one W section and one letter jump.
+        assert_eq!((wechat.order, wechat.raw.to_lowercase()), (word.order, word.raw.to_lowercase()));
+        assert_eq!(nav_letter(&wechat.label), Some('W'));
+        assert_eq!(merged_letter("拼音W"), Some('W'));
+        assert_eq!(merged_letter("漢字"), None);
+        assert_eq!(merged_letter("あ"), None);
     }
 
     #[test]

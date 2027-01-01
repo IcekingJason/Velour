@@ -74,7 +74,10 @@ impl FileIndexer for Windows {
         true
     }
     fn search(&self, query: &str, max: usize) -> Outcome {
-        let mut hits = search(query, max).unwrap_or_default();
+        let mut hits = match search(query, max) {
+            Ok(h) => h,
+            Err(_) => return Outcome::Unavailable,
+        };
         if hits.len() < max {
             hits.extend(elsewhere(query, max - hits.len()));
         }
@@ -85,7 +88,11 @@ impl FileIndexer for Windows {
         }
     }
     fn stream(&self, query: &str, max: usize, emit: &mut dyn FnMut(Vec<Hit>)) -> Outcome {
-        let mut hits = search(query, max).unwrap_or_default();
+        let mut hits = match search(query, max) {
+            Ok(h) => h,
+            // The Windows Search service is stopped, disabled or unreachable: the caller falls back to a direct scan.
+            Err(_) => return Outcome::Unavailable,
+        };
         // What the user's own folder has, at once; the other disks may take a moment longer.
         emit(hits.clone());
         if hits.len() < max {
@@ -158,6 +165,59 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
         .filter(|h| of_use(&h.path))
         .take(max)
         .collect())
+}
+
+/// Last resort when neither a chosen indexer nor the Windows Search service answers: look through the user's own
+/// folders for names that contain every word, without an index. Bounded in time and number of entries so the Search
+/// panel stays responsive.
+pub fn local(query: &str, max: usize) -> Vec<Hit> {
+    use std::collections::VecDeque;
+    let words: Vec<String> = words(query).map(|w| w.to_lowercase()).collect();
+    if words.is_empty() || max == 0 {
+        return vec![];
+    }
+    let Some(home) = home() else { return vec![] };
+    let roots = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].map(|d| std::path::Path::new(&home).join(d));
+    let mut queue: VecDeque<std::path::PathBuf> = roots.into_iter().filter(|p| p.is_dir()).collect();
+    let mut hits = vec![];
+    let start = std::time::Instant::now();
+    let mut seen = 0usize;
+    while let Some(dir) = queue.pop_front() {
+        if hits.len() >= max || seen >= 40_000 || start.elapsed() > std::time::Duration::from_millis(600) {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 40_000 || start.elapsed() > std::time::Duration::from_millis(600) {
+                break;
+            }
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path_text = path.to_string_lossy();
+            if excluded(&path_text) || !of_use(&path_text) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let low = name.to_lowercase();
+            if ft.is_dir() {
+                // Hidden folders and build trees are noise in a fallback scan.
+                if !name.starts_with('.') && name != "node_modules" {
+                    queue.push_back(path.clone());
+                }
+            }
+            if words.iter().all(|w| low.contains(w)) {
+                hits.push(Hit { name, path: path_text.into_owned(), folder: ft.is_dir() });
+                if hits.len() >= max {
+                    break;
+                }
+            }
+        }
+    }
+    hits
 }
 
 #[cfg(test)]

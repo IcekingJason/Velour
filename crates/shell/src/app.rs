@@ -127,6 +127,8 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    /// Read browser bookmarks again for the browser sources the user switched on.
+    Bookmarks,
     Towns,
     Rescan,
     /// Switch night light, once the clicks have stopped.
@@ -185,6 +187,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const BOOKMARKS: &str = "bookmarks.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -208,6 +211,7 @@ pub struct Unsaved {
     pub screen: bool,
     pub habits: bool,
     pub history: bool,
+    pub bookmarks: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -416,6 +420,8 @@ pub struct App {
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
+    /// When browser bookmarks were last asked for.
+    bookmarks_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
     /// When the settings file was written that we know.
@@ -473,6 +479,14 @@ impl App {
         st.habits = store::load(&file(HABITS));
         st.search_history = store::load(&file("search.json"));
         crate::search::tidy_history(&mut st.search_history);
+        st.bookmarks = if st.cfg.search.bookmark_browsers.is_empty() {
+            // No browser is allowed to be read: do not leave an older synced copy lying around.
+            let _ = std::fs::remove_file(file(BOOKMARKS));
+            vec![]
+        } else {
+            store::load(&file(BOOKMARKS))
+        };
+        st.bookmarks.retain_mut(|s| s.tidy());
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -585,6 +599,7 @@ impl App {
             reveal: false,
             written: None,
             apps_at: None,
+            bookmarks_at: None,
             apps_again: vec![],
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
@@ -624,6 +639,9 @@ impl App {
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
+        }
+        if !a.st.cfg.search.bookmark_browsers.is_empty() {
+            a.after(Tick::Bookmarks, 800);
         }
         a.look_at_keyboard();
         a.look_for_drives();
@@ -858,18 +876,22 @@ impl App {
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
-            let ms = left.subsec_millis() as u64;
-            let up = self.st.timer.as_ref().is_some_and(|t| t.counts_up());
-            self.after(
-                Tick::Second,
-                if up {
-                    1002 - ms
-                } else if ms > 988 || left.is_zero() {
-                    1
-                } else {
-                    ms + 2
-                },
-            );
+            if self.compact_turning() {
+                self.later(Tick::Second, 33);
+            } else {
+                let ms = left.subsec_millis() as u64;
+                let up = self.st.timer.as_ref().is_some_and(|t| t.counts_up());
+                self.after(
+                    Tick::Second,
+                    if up {
+                        1002 - ms
+                    } else if ms > 988 || left.is_zero() {
+                        1
+                    } else {
+                        ms + 2
+                    },
+                );
+            }
         } else if (card || self.progress()) && playing {
             self.after(Tick::Second, 1000);
         }
@@ -1085,9 +1107,24 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q, self.st.cfg.search.everything, self.st.cfg.search.indexer.clone());
+                let raw = self.st.draft(Field::Search).trim().to_string();
+                // After `+` everything is a file query: the sign is a mode, not part of the name searched for.
+                let (q, only) = match smooth_core::search::file_only(&raw) {
+                    Some(rest) => (rest.trim().to_string(), true),
+                    None => (raw, false),
+                };
+                let enough = if only { !q.is_empty() } else { q.chars().count() >= 2 };
+                if self.st.cfg.search.files && enough {
+                    jobs::files(&self.link, q, only, self.st.cfg.search.indexer.clone());
+                } else if self.st.file_notice.take().is_some() {
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Tick::Bookmarks => {
+                if !self.st.cfg.search.bookmark_browsers.is_empty() {
+                    self.bookmarks_at = Some(Instant::now());
+                    jobs::bookmarks(&self.link, self.st.cfg.search.bookmark_browsers.clone());
+                    self.after(Tick::Bookmarks, 5 * 60_000);
                 }
             }
             Tick::Suggest => {
@@ -1118,13 +1155,23 @@ impl App {
                 }
             }
             Tick::Rescan => {
-                let cmd = match self.panel() {
-                    Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
-                    Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
+                let wait = match self.panel() {
+                    Some(What::Quick(Quick::Wifi)) => {
+                        let _ = self.to.net.send(net::Cmd::Scan);
+                        10_000
+                    }
+                    Some(What::Quick(Quick::Bluetooth)) => {
+                        let _ = self.to.net.send(net::Cmd::Devices);
+                        10_000
+                    }
+                    // Keep the hotspot tile's client count live while Quick settings is open.
+                    Some(What::Quick(Quick::Main)) => {
+                        jobs::hotspot(&self.link);
+                        2_000
+                    }
                     _ => return,
                 };
-                let _ = self.to.net.send(cmd);
-                self.after(Tick::Rescan, 10_000);
+                self.after(Tick::Rescan, wait);
             }
             Tick::Night => {
                 if let Some(on) = self.st.night {
@@ -1255,9 +1302,11 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                let closes = !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle);
+                // The Start menu of Windows flashes over us for a moment after Win; it is replaced, not a click away.
+                if closes && !wins::start_open() {
                     self.close(false);
-                } else if !on {
+                } else if !on && !closes {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
@@ -1304,6 +1353,9 @@ impl App {
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
+                }
+                if !self.st.cfg.search.bookmark_browsers.is_empty() {
+                    self.later(Tick::Bookmarks, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
                 self.device_came(3000);
@@ -1886,15 +1938,34 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
-            Msg::Files(q, only, v) => {
+            Msg::Files(q, only, v, notice) => {
                 let raw = st.draft(Field::Search).trim();
-                let (cur, cur_only) = smooth_core::search::file_only(raw).map_or((raw, false), |rest| (rest, true));
+                let (cur, cur_only) = match smooth_core::search::file_only(raw) {
+                    Some(rest) => (rest.trim(), true),
+                    None => (raw, false),
+                };
                 if cur == q && cur_only == only {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     let found: Vec<Hit> = v.iter().map(crate::search::file_hit).collect();
                     st.results.extend(found);
                     crate::search::sort(&mut st.results);
                     st.selected = st.selected.min(st.results.len().saturating_sub(1));
+                    st.file_notice = notice;
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Bookmarks(asked, v) => {
+                // The user changed the selection while this read was in flight: its answer is not theirs anymore.
+                if st.cfg.search.bookmark_browsers != asked {
+                    return;
+                }
+                let mut v = v;
+                v.retain_mut(|s| s.tidy());
+                if st.bookmarks != v {
+                    st.bookmarks = v;
+                    self.unsaved.bookmarks = true;
+                    self.after(Tick::Save, 600);
+                    self.refresh_search();
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -2324,6 +2395,15 @@ impl App {
         let now = self.st.music()?.now();
         let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
         Some(((next.at - now) * 1000.0) as u64 + 5)
+    }
+    /// Does a compact pill show a running timer or stopwatch, whose hand turns with the clock?
+    fn compact_turning(&self) -> bool {
+        self.visible
+            && self.st.moves()
+            && !self.st.saving()
+            && self.st.cfg.pill.compact
+            && !self.st.cfg.bar.edge.upright()
+            && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Timer)
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
@@ -2984,6 +3064,9 @@ impl App {
                 self.st.start_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected, self.st.hit_action) = (vec![], 0, None);
+                if !self.st.cfg.search.bookmark_browsers.is_empty() && self.bookmarks_at.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+                    self.later(Tick::Bookmarks, 0);
+                }
                 if keep_ime {
                     self.set_field_keep_ime(Some(Field::Search));
                 } else {
@@ -3029,6 +3112,8 @@ impl App {
                         let _ = self.to.net.send(net::Cmd::Refresh);
                         // The tile names the one that is connected.
                         let _ = self.to.net.send(net::Cmd::Devices);
+                        // And the hotspot tile keeps its connected-client count up to date.
+                        self.after(Tick::Rescan, 2_000);
                     }
                     _ => {}
                 }
@@ -3801,6 +3886,29 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
+        if was.search.indexer != now.search.indexer {
+            self.st.file_notice = None;
+            self.later(Tick::Files, 0);
+            self.refresh_search();
+            self.dirty |= topic::SEARCH;
+        }
+        if was.search.sites != now.search.sites || was.search.engines != now.search.engines {
+            self.refresh_search();
+            self.dirty |= topic::SEARCH;
+        }
+        if was.search.bookmark_browsers != now.search.bookmark_browsers {
+            // What came from a browser that is no longer selected goes at once; a new read fills in only the rest.
+            self.st.bookmarks.clear();
+            self.unsaved.bookmarks = true;
+            self.after(Tick::Save, 400);
+            self.refresh_search();
+            self.dirty |= topic::SEARCH;
+            if now.search.bookmark_browsers.is_empty() {
+                self.cancel(Tick::Bookmarks);
+            } else {
+                self.later(Tick::Bookmarks, 0);
+            }
+        }
         if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
             self.after(Tick::Agents, 0);
         }
@@ -3895,6 +4003,9 @@ impl App {
         if u.history {
             ok &= to.save(file("search.json"), &st.search_history).is_ok();
         }
+        if u.bookmarks {
+            ok &= to.save(file(BOOKMARKS), &st.bookmarks).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3912,6 +4023,7 @@ impl App {
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
             Some("search.json") => u.history = true,
+            Some(BOOKMARKS) => u.bookmarks = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

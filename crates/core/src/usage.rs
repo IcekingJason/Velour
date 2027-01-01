@@ -42,6 +42,9 @@ pub struct Plan {
     pub seen: i64,
     /// How often a limit can still be reset by hand.
     pub spare: u32,
+    /// A page of the service to manage this account, from the user's script. Empty: no Manage button.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 /// Something worth telling.
@@ -419,12 +422,23 @@ pub fn t3(json: &str) -> Option<Plan> {
         balance: None,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
+        url: link(&v).unwrap_or_default(),
     })
 }
 
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "maker": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}],
 /// "balance": 12.5, "currency": "USD"}`
+/// A link a script may give for an account's Manage button: http(s), without spaces, kept short.
+fn link(v: &Value) -> Option<String> {
+    let s = v.get("url")?.as_str()?.trim();
+    let low = s.to_ascii_lowercase();
+    if !(low.starts_with("https://") || low.starts_with("http://")) || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(s.chars().take(500).collect())
+}
+
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(p) = t3(json) {
         return vec![p];
@@ -455,7 +469,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = Money::read(v, "balance");
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
         let any = !windows.is_empty() || balance.is_some();
-        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0 })
+        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0, url: link(v).unwrap_or_default() })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -680,6 +694,13 @@ mod tests {
         assert_eq!(own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used, 100.0);
         assert_eq!(own(T3, "f", 0)[0].id, "cursor_work");
         assert!(own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty());
+        // Only an http(s) link from the script becomes the account's Manage destination.
+        let linked = own(r#"{"name":"API","url":"https://platform.example.com/usage","balance":1,"currency":"USD"}"#, "f", 0);
+        assert_eq!(linked[0].url, "https://platform.example.com/usage");
+        for bad in ["javascript:alert(1)", "file:///C:/x", "https://example.com/a b", ""] {
+            let json = format!(r#"{{"name":"API","url":"{bad}","balance":1,"currency":"USD"}}"#);
+            assert!(own(&json, "f", 0)[0].url.is_empty(), "{bad}");
+        }
     }
     #[test]
     fn money_goes_with_limits_or_without() {
@@ -698,6 +719,8 @@ mod tests {
         let purses =
             own(r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"11.20","granted_balance":"2.00"},{"currency":"USD","total_balance":"0.5"},{"currency":"USD"}]}"#, "f", 5);
         assert_eq!(purses.iter().map(|p| (p.id.as_str(), &p.balance)).collect::<Vec<_>>(), [("f#DeepSeek CNY", &Money::new(11.2, "CNY")), ("f#DeepSeek USD", &Money::new(0.5, "USD"))]);
+        let with_link = own(r#"{"url":"https://platform.deepseek.com/usage","balance_infos":[{"currency":"CNY","total_balance":"1.5"}]}"#, "f", 5);
+        assert_eq!(with_link[0].url, "https://platform.deepseek.com/usage");
         assert_eq!(own(r#"{"data":{"total_credits":100.5,"total_usage":25.75}}"#, "f", 5)[0].balance, Money::new(74.75, "USD"));
         assert!(own(r#"{"data":{"total_credits":100.5}}"#, "f", 5).is_empty());
     }

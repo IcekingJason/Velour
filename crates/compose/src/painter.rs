@@ -637,6 +637,70 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillGeometry(&g, &b, None) }
         }
     }
+    /// The same 24 px path, with a part of it turned around `pivot` and cut out of the rest. Both paths come from the
+    /// same Fluent asset; `widen` thickens the cut-out along its own width so the hole stays readable at small sizes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn path_fill_cutout(&self, body: &str, cutout: &str, area: Rect, col: Color, pivot: (f32, f32), angle: f32, widen: f32) {
+        if col.a <= 0.0 || area.w <= 0.0 || area.h <= 0.0 || !self.sees(area) {
+            return;
+        }
+        let (Some(body), Some(cutout)) = (parse_path(body), parse_path(cutout)) else { return };
+        let s = area.w.min(area.h) / 24.0;
+        let (ox, oy) = (area.x + (area.w - 24.0 * s) / 2.0, area.y + (area.h - 24.0 * s) / 2.0);
+        let at = |x: f32, y: f32| v2(ox + x * s, oy + y * s);
+        let (sin, cos) = angle.sin_cos();
+        let (px, py) = pivot;
+        let turned = |x: f32, y: f32| {
+            let (dx, dy) = ((x - px) * widen, y - py);
+            (px + dx * cos - dy * sin, py + dx * sin + dy * cos)
+        };
+        let paths = |sink: &ID2D1GeometrySink, cmds: &[PathCmd], turn: bool| unsafe {
+            let mut open = false;
+            for cmd in cmds {
+                match *cmd {
+                    PathCmd::Move(x, y) => {
+                        if open {
+                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        }
+                        let (x, y) = if turn { turned(x, y) } else { (x, y) };
+                        sink.BeginFigure(at(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                        open = true;
+                    }
+                    PathCmd::Line(x, y) => {
+                        if open {
+                            let (x, y) = if turn { turned(x, y) } else { (x, y) };
+                            sink.AddLine(at(x, y));
+                        }
+                    }
+                    PathCmd::Cubic(x1, y1, x2, y2, x, y) => {
+                        if open {
+                            let (x1, y1) = if turn { turned(x1, y1) } else { (x1, y1) };
+                            let (x2, y2) = if turn { turned(x2, y2) } else { (x2, y2) };
+                            let (x, y) = if turn { turned(x, y) } else { (x, y) };
+                            sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: at(x1, y1), point2: at(x2, y2), point3: at(x, y) });
+                        }
+                    }
+                    PathCmd::Close => {
+                        if open {
+                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                            open = false;
+                        }
+                    }
+                }
+            }
+            if open {
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        };
+        let g = self.path(|sink| unsafe {
+            let _ = sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            paths(sink, &body, false);
+            paths(sink, &cutout, true);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     /// A straight stroke with round caps, for clock hands and ticks.
     pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, col: Color) {
         if col.a <= 0.0 || width <= 0.0 {
