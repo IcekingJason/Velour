@@ -414,6 +414,18 @@ change from version to version. So the island reads what Explorer writes into th
 changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
 wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
 
+`bar.desktops` chooses the look: `icon` (default), `dots` or `numbers`. In `icon` mode the island is one 40 px two-tone mark drawn after
+the “Task view settings” glyph U+EE40 (`Drawn::Desks` in `ui.rs`): the lower-left window in the companion tone, the upper-right one in
+the accent, with a small gap cut out between them. The whole island opens `What::Desktops` (`views/desktops.rs`), a 384 px anchored panel
+with two columns of desktop cards. Each desktop takes its real wallpaper from `…\VirtualDesktops\Desktops\{id}\Wallpaper` (read into
+`Desk::wallpaper`); a desktop without one of its own shows the current Windows picture. The cards are decoded on a job thread to 340 × 192
+when the panel opens, never while it is closed, and nothing is painted as a colour gradient in their place. The apps of each desktop
+come from the windows of all desktops (`Lister::list(true)` plus `GetWindowDesktopId`), gathered only while the panel is open: up to four
+distinct app pictures and the number of windows over them. Clicking another card (`Act::DeskSwitch`) goes there and closes the panel;
+the current card only closes it. The new-desktop card (`Act::DeskAdd`) and *Close current desktop* (`Act::DeskClose`) keep the panel
+open, and Windows' registry change brings the new list, pictures and apps. *Task View* (`Act::TaskView`) still closes it. `dots` and
+`numbers` draw the old row of desktop marks with their single-click switches and `Menu::Desktops`; the wheel works in every mode.
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Velour has one of the same name in front of Explorer's, reads each request, and

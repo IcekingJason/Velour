@@ -335,6 +335,28 @@ const NEW_TEXTS = [
     zhCn: '每个浏览器默认关闭。只打开你允许 Velour 读取书签的浏览器；所有内容都不会离开本机。',
     zhTw: '每個瀏覽器預設關閉。只開啟你允許 Velour 讀取書籤的瀏覽器；所有內容都不會離開本機。',
   },
+  // Virtual desktops: the icon-only island and its overview panel.
+  { en: 'Icon only', zhCn: '仅图标', zhTw: '僅圖示' },
+  { en: 'Current', zhCn: '当前', zhTw: '目前' },
+  { en: 'Close current desktop', zhCn: '关闭当前桌面', zhTw: '關閉目前桌面' },
+  // Live status: the capsule on Home opens a panel with the permissions in use and every agent.
+  { en: 'Live status', zhCn: '实时状态', zhTw: '即時狀態' },
+  { en: 'See live status', zhCn: '查看实时状态', zhTw: '檢視即時狀態' },
+  { en: '+{} more', zhCn: '另有 {} 个', zhTw: '另有 {} 個' },
+  { en: 'Permissions', zhCn: '权限', zhTw: '權限' },
+  { en: '{} in use', zhCn: '{} 项正在使用', zhTw: '{} 項正在使用' },
+  { en: 'In use now', zhCn: '使用中', zhTw: '使用中' },
+  { en: 'Screen sharing', zhCn: '屏幕共享', zhTw: '螢幕分享' },
+  { en: 'No permissions in use', zhCn: '当前没有应用在使用权限', zhTw: '目前沒有應用程式在使用權限' },
+  { en: 'No agents are running', zhCn: '当前没有智能体在运行', zhTw: '目前沒有智慧體在執行' },
+  { en: 'Open in {}', zhCn: '在 {} 中打开', zhTw: '在 {} 中開啟' },
+  // Fused islands: one capsule per row of the bar.
+  { en: 'Fuse islands in each row', zhCn: '同区岛屿融合', zhTw: '同區島嶼融合' },
+  {
+    en: 'The islands on each side share one capsule: left, middle and right',
+    zhCn: '同一侧的岛屿共用一颗胶囊：左岛、中岛、右岛',
+    zhTw: '同一側的島嶼共用一顆膠囊：左島、中島、右島',
+  },
 ];
 
 /** @param {string} code @param {{ en: string, zhCn: string, zhTw: string }} t */

@@ -39,6 +39,12 @@ impl Theirs {
         self.next = None;
         self.tries = 0;
     }
+    /// Another panel is about to open. In the place of our Start it ends it, just as closing it does.
+    pub fn replaced(&mut self, open: Option<&What>, by: &What) {
+        if open == Some(&What::Start) && *by != What::Start {
+            self.closed();
+        }
+    }
     /// How long ours had been open when theirs came.
     fn ours(&self) -> Option<Duration> {
         self.came.map(|t| t.elapsed()).or(self.went.filter(|w| w.0.elapsed() < JUST_NOW).map(|w| w.1))

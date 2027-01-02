@@ -11,7 +11,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -71,7 +71,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Plugin | What::Shell => Some(Island::Pill),
+        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Notes | What::Todos | What::Agents | What::Shot | What::Update | What::Plugin | What::Shell => Some(Island::Pill),
         What::Search => Some(Island::Search),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -242,6 +242,12 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
     band: Option<Glass>,
+    /// One capsule per row while islands in the same row are fused, in `Bar::ZONES` order.
+    groups: [Option<Glass>; 3],
+    /// Where the fused capsules are, in units of the interface, while they are shown.
+    group_rects: [Option<Rect>; 3],
+    /// Holds the fused capsules, below the islands and above a strip of glass from side to side.
+    group_layer: ContainerVisual,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
@@ -317,6 +323,9 @@ impl Overlay {
         root.Children()?.InsertAtTop(&desk)?;
         pin(&desk, edge, m)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let group_layer = c.CreateContainerVisual()?;
+        // The strip of glass from side to side is added at the bottom later, and the islands at the top.
+        bars.Children()?.InsertAtTop(&group_layer)?;
         let touch = Touch::new(gfx, edge.turn((620.0 * scale, 150.0 * scale)), Self::glow(st))?;
         let feeler = c.CreateSpriteVisual()?;
         feeler.SetSize(Vector2 { X: 1.0, Y: 1.0 })?;
@@ -338,6 +347,9 @@ impl Overlay {
             _target: target,
             feeler,
             band: None,
+            groups: [None, None, None],
+            group_rects: [None; 3],
+            group_layer,
             line: None,
             filled: false,
             bars,
@@ -459,6 +471,9 @@ impl Overlay {
         if let Some(b) = &self.band {
             b.style(&self.style, &st.pal)?;
         }
+        for g in self.groups.iter().flatten() {
+            done = done.and(g.style(&self.style, &st.pal));
+        }
         self.target = None;
         if let Some((l, _)) = self.line.take() {
             self.bars.Children()?.Remove(&l.visual)?;
@@ -514,9 +529,10 @@ impl Overlay {
         let (all, deep) = (self.whole_screen(), (layout::strip(st) * self.scale).round());
         self.edge.place(all, Seat { at: -over, len: self.edge.turn(all).0 + 2.0 * over, off: -over, deep: deep + over })
     }
-    /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
+    /// Is this point, in units of the interface, on the bar while that is one piece or on a capsule that islands of a
+    /// row share? There may be no island exactly there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
-        self.whole(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)
+        (self.whole(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)) || self.group_rects.iter().flatten().any(|r| r.contains(x, y))
     }
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
@@ -551,12 +567,56 @@ impl Overlay {
                 _ => {}
             }
         }
+        // A grown panel has glass of its own beside the islands, so while one is open the row does not fuse.
+        let fuse = st.cfg.bar.fuse_islands && self.side == Side::Here && self.bar.iter().all(|(_, s)| matches!(s.what, What::Island(_)));
+        let flat = |i: &Island, s: &Surface| matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
-                // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                // A panel, a message that reaches out of the strip, what hangs on the pointer and, while they are fused,
+                // every island at rest have glass of their own.
+                let flat = flat(i, s);
+                s.glass.bare((whole || fuse) && flat, time)?;
+            }
+        }
+        // While the bar is hidden or only its pill is out, every island keeps its own glass.
+        let hulls = if fuse {
+            let members = self.bar.iter().filter(|(i, s)| flat(i, s)).map(|(i, s)| (*i, s.rect));
+            layout::capsules(st, members)
+        } else {
+            [None; 3]
+        };
+        let grow = self.edge.anchor();
+        for (k, hull) in hulls.into_iter().enumerate() {
+            match hull {
+                Some(r) => {
+                    self.group_rects[k] = Some(r);
+                    if self.groups[k].is_none() {
+                        let g = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
+                        g.style(&self.style, &st.pal)?;
+                        g.set_anchor(grow.0, grow.1)?;
+                        self.group_layer.Children()?.InsertAtTop(&g.root)?;
+                        self.groups[k] = Some(g);
+                    }
+                    let Some(g) = &self.groups[k] else { continue };
+                    let was = g.visible();
+                    let radius = views::radius(st, &What::Island(Island::Pill), (r.w, r.h)) * self.scale;
+                    let shape = Shape { rect: px(r, self.scale), radius };
+                    g.move_to(shape, if was { motion.panel() } else { None })?;
+                    if !was {
+                        g.fade_in(time)?;
+                    }
+                    g.bare(whole, if was { time } else { Duration::ZERO })?;
+                }
+                None => {
+                    self.group_rects[k] = None;
+                    if let Some(g) = &self.groups[k] {
+                        if g.visible() {
+                            let _ = g.lift((0.0, 0.0), None);
+                            g.fade_out(time)?;
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -984,6 +1044,9 @@ impl Overlay {
         for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
         }
+        for g in self.groups.iter().flatten() {
+            let _ = g.settle();
+        }
     }
     /// Rebuild thumbnails only when their composition device has been lost.
     pub fn check_thumbs(&mut self) {
@@ -1052,6 +1115,11 @@ impl Overlay {
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
+        }
+        for r in self.group_rects.iter().flatten() {
+            let q = px(*r, k);
+            let radius = views::radius(st, &What::Island(Island::Pill), (r.w, r.h)) * k;
+            v.push((q.x as i32, q.y as i32, q.right() as i32, q.bottom() as i32, radius as i32));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
@@ -1276,7 +1344,12 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
+        // Leaving or coming back: fused rows give way to the islands' own glass or the other way round.
+        let _ = self.unite(st, motion, None);
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        if side != Side::Here {
+            self.group_rects = [None; 3];
+        }
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1347,11 +1420,17 @@ impl Overlay {
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
     }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, i: Island, up: bool, motion: Motion) {
+    /// An island rises to meet the pointer. While islands of a row are fused, the capsule they share rises with it.
+    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
         let by = if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 };
-        let _ = s.glass.lift(self.edge.inward(by), motion.follow());
+        let to = self.edge.inward(by);
+        let _ = s.glass.lift(to, motion.follow());
+        if let Some(k) = st.cfg.bar.zone(i).and_then(|z| Bar::ZONES.iter().position(|q| *q == z)) {
+            if let Some(g) = self.groups[k].as_ref().filter(|_| self.group_rects[k].is_some()) {
+                let _ = g.lift(to, motion.follow());
+            }
+        }
     }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {
@@ -1426,6 +1505,17 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    /// Windows may move or resize our windows while the session is locked. Then the bar is seen in one place and takes its clicks
+    /// in another.
+    pub fn put_back(&self) {
+        let r = strip_rect(&self.m, self.edge, self.reach);
+        let b = self.input_bounds;
+        for (h, x, y, w, deep) in [(self.show, r.left, r.top, r.right - r.left, r.bottom - r.top), (self.input, self.m.x + b.0, self.m.y + b.1, b.2, b.3)] {
+            if win::bounds(h).is_some_and(|now| now != (x, y, w, deep)) {
+                win::place(h, x, y, w, deep);
+            }
+        }
+    }
     fn span(&mut self, deep: i32) {
         if deep != self.reach {
             self.reach = deep;
@@ -1446,7 +1536,7 @@ impl Overlay {
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
         let full = if self.edge.upright() { self.m.w } else { self.m.h };
-        let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
+        let left = self.bar.iter().map(|b| b.1.glass.left(now)).chain(self.groups.iter().flatten().filter(|g| g.visible()).map(|g| g.left(now))).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.reach, rest, full, still);
         let (to, then) = (h(left.is_zero()), h(true));
         self.span(to);
@@ -1458,6 +1548,9 @@ impl Overlay {
         if matches!(self.style.backdrop, Backdrop::Live) {
             for (_, s) in &self.bar {
                 let _ = s.glass.freshen();
+            }
+            for g in self.groups.iter().flatten().filter(|g| g.visible()) {
+                let _ = g.freshen();
             }
         }
     }
@@ -1473,6 +1566,9 @@ impl Overlay {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
+        for g in self.groups.iter().flatten() {
+            soon(g.tick(now).ok().flatten());
+        }
         let mut gone = false;
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);

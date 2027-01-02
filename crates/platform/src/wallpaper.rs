@@ -83,6 +83,26 @@ pub fn current(x: i32, y: i32) -> Picture {
     read().unwrap_or(Picture::Colour(20, 22, 30))
 }
 
+/// The picture desktops share when they have none of their own: the one Windows' personalisation names, or else
+/// what the main screen shows now.
+pub fn shared() -> Picture {
+    if let Some(p) = reg_text(HKEY_CURRENT_USER, r"Control Panel\Desktop", "Wallpaper") {
+        let p = expand(&p);
+        if !p.is_empty() && std::path::Path::new(&p).is_file() {
+            return Picture::File(p);
+        }
+    }
+    current(0, 0)
+}
+
+/// A virtual desktop's own picture, or the shared one when it has none of its own, at `w`×`h`.
+pub fn card(path: &str, fallback: &Picture, w: u32, h: u32) -> Pixels {
+    if !path.is_empty() && std::path::Path::new(path).is_file() {
+        return pixels(&Picture::File(path.to_string()), w, h);
+    }
+    pixels(fallback, w, h)
+}
+
 /// The desktop at `w`×`h`, cropped the way Windows fills the screen.
 pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
     let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };

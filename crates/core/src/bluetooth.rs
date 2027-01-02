@@ -10,6 +10,8 @@ pub enum DeviceKind {
     Mouse,
     Gamepad,
     Phone,
+    Pen,
+    Dial,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +51,7 @@ pub fn kind(class: Option<(u16, u16)>, appearance: Option<u16>) -> DeviceKind {
         Some((4, 5 | 7 | 8 | 10)) => return DeviceKind::Speaker,
         Some((4, _)) => return DeviceKind::Headphones,
         // The upper two bits say keyboard or mouse. One that is both counts as a keyboard.
+        Some((5, m)) if matches!(m & 0xF, 5 | 7) => return DeviceKind::Pen,
         Some((5, m)) if m & 0x10 != 0 => return DeviceKind::Keyboard,
         Some((5, m)) if m & 0x20 != 0 => return DeviceKind::Mouse,
         Some((5, m)) if matches!(m & 0xF, 1 | 2) => return DeviceKind::Gamepad,
@@ -59,9 +62,27 @@ pub fn kind(class: Option<(u16, u16)>, appearance: Option<u16>) -> DeviceKind {
         0x3C1 => DeviceKind::Keyboard,
         0x3C2 => DeviceKind::Mouse,
         0x3C3 | 0x3C4 => DeviceKind::Gamepad,
+        0x3C5 | 0x3C7 => DeviceKind::Pen,
         0x840..=0x87F => DeviceKind::Speaker,
         0x940..=0x97F => DeviceKind::Headphones,
         _ => DeviceKind::Other,
+    }
+}
+
+/// Like `kind`, but also recognises a dial from the name Windows gives it: dials introduce themselves as generic HID
+/// devices (`0x3C0`), just like some other accessories.
+pub fn named(name: &str, class: Option<(u16, u16)>, appearance: Option<u16>) -> DeviceKind {
+    let k = kind(class, appearance);
+    if k != DeviceKind::Other {
+        return k;
+    }
+    let lower = name.to_lowercase();
+    let words = lower.split(|c: char| !c.is_alphanumeric());
+    let word = |w: &str| words.clone().any(|part| part == w);
+    if lower.contains("surface dial") || word("dial") || word("knob") || word("rotary") || word("shuttle") || lower.contains("滚轮") || lower.contains("旋钮") {
+        DeviceKind::Dial
+    } else {
+        DeviceKind::Other
     }
 }
 
@@ -164,6 +185,12 @@ mod tests {
             [kind(None, Some(0x3C2)), kind(Some((0, 0)), Some(0x941)), kind(None, Some(0x3C4)), kind(None, None)],
             [DeviceKind::Mouse, DeviceKind::Headphones, DeviceKind::Gamepad, DeviceKind::Other]
         );
+        assert_eq!([kind(None, Some(0x3C5)), kind(None, Some(0x3C7)), kind(Some((5, 7)), None)], [DeviceKind::Pen, DeviceKind::Pen, DeviceKind::Pen]);
+        assert_eq!(named("Surface Slim Pen 2", None, Some(0x3C7)), DeviceKind::Pen);
+        assert_eq!(named("Surface Dial", None, Some(0x3C0)), DeviceKind::Dial);
+        assert_eq!(named("Scroll knob", None, Some(0x3C0)), DeviceKind::Dial);
+        assert_eq!(named("Generic HID", None, Some(0x3C0)), DeviceKind::Other);
+        assert_eq!(named("Surface Dial", None, Some(0x3C2)), DeviceKind::Mouse, "an explicit kind wins over a name");
     }
     #[test]
     fn a_device_paired_both_ways_is_one() {

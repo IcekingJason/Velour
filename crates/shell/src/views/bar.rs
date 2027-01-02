@@ -10,7 +10,6 @@ use smooth_core::config::{
     Ai, AtRest, Bar, ControlCenterStyle, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Number, Percentage, Several, Showing, StartButton, Status, Symbol,
 };
 use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
@@ -31,6 +30,8 @@ pub const BIN: &str = "shell:RecycleBinFolder";
 const FIND: &str = "search:";
 /// The sprite of the monitor on the Show desktop button.
 const DESK: &str = "show-desktop:";
+/// The sprite of the two-tone windows on the icon-only virtual desktops button.
+const DESKS: &str = "desktops:";
 /// The sprite of the list on the background apps (tray) button.
 const TRAY_BUTTON: &str = "background:";
 /// The sprite of the keyboard on the optional touch keyboard button.
@@ -58,6 +59,8 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     down: bool,
+    /// Islands of a row share one capsule, so the space a capsule of one's own would add at the ends is left out.
+    fused: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
@@ -67,7 +70,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        Flow { ui, sh, c: st.pal, x: 0.0, h, down, fused: st.cfg.bar.fuse_islands }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -136,7 +139,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     let idle_home = st.pill_rest() == Pill::Idle && st.cfg.pill.at_rest == AtRest::Home;
     let h = if idle_home { H } else { PILL_H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: true, fused: false };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
@@ -148,7 +151,7 @@ fn compact_live(st: &State, monitor: isize) -> bool {
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     let idle_home = st.pill_rest() == Pill::Idle && st.cfg.pill.at_rest == AtRest::Home;
     let h = if idle_home || compact_live(st, ctx.monitor) { H } else { PILL_H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false, fused: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
@@ -174,6 +177,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
         if i == Island::Input {
             s.alt = Act::Open(What::Menu(Menu::Input));
         }
+        if i == Island::Desktops && st.cfg.bar.desktops == Desks::Icon {
+            s.alt = Act::Toggle(What::Desktops);
+        }
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -185,6 +191,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::Input => Some(if s.detail.is_empty() { s.label.clone() } else { s.detail.clone() }),
             Island::ShowDesktop | Island::Search | Island::Background | Island::TouchKeyboard => Some(s.label.clone()),
+            Island::Desktops if st.cfg.bar.desktops == Desks::Icon => Some(if s.detail.is_empty() { s.label.clone() } else { format!("{} · {}", s.label, s.detail) }),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -201,6 +208,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Background => Some(TRAY_BUTTON.into()),
             Island::TouchKeyboard => Some(KEYS.into()),
             Island::Input => Some(INPUT.into()),
+            Island::Desktops if st.cfg.bar.desktops == Desks::Icon => Some(DESKS.into()),
             _ => None,
         };
     }
@@ -289,6 +297,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Weather => st.weather.as_ref().map(|w| degrees(st, w.temp)).unwrap_or_default(),
+        Island::Desktops if st.cfg.bar.desktops == Desks::Icon => desk_name(st, st.desks.shown),
         Island::Search => tr("Search apps, files and the web").into(),
         Island::Input => {
             let layout = st.input.layouts.iter().find(|l| l.hkl == st.input.active).map(|l| l.name.clone()).unwrap_or_default();
@@ -319,11 +328,15 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     match i {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
+            Pill::Agents => {
+                let label = match st.busy_agents()[..] {
+                    [a] => pair(&a.title, doing(a.phase)),
+                    [a, ..] if a.by != Maker::T3 => a.by.name().into(),
+                    _ => "T3 Code".into(),
+                };
+                // The pill names what is going on; a click opens the live status panel, where every session has its row.
+                (label, Act::Open(What::Agents))
+            }
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
@@ -343,6 +356,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         // The search box on the bar: a click grows the Search panel out of it (or opens it above, when panels float).
         Island::Search => Some((tr("Search").into(), Act::Toggle(What::Search))),
+        // With the icon-only setting the whole island is one button that opens the virtual desktops panel.
+        Island::Desktops if st.cfg.bar.desktops == Desks::Icon => Some((tr("Virtual desktops").into(), Act::Toggle(What::Desktops))),
         Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
         // The background apps panel is its own small anchored panel, outside quick settings.
         Island::Background => Some((tr("Apps in the background").into(), Act::Toggle(What::Background))),
@@ -499,18 +514,6 @@ pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize
     ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
-pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
-    match s {
-        Sky::Clear if day => "☀️",
-        Sky::Clear => "🌙",
-        Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
-        Sky::Rain => "🌧️",
-        Sky::Snow => "🌨️",
-        Sky::Storm => "⛈️",
-    }
-}
 fn in_units(st: &State, t: f32) -> (i32, &'static str) {
     let (t, unit) = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { (t * 1.8 + 32.0, "°F") } else { (t, "°C") };
     (t.round() as i32, unit)
@@ -639,6 +642,8 @@ pub fn device_glyph(k: DeviceKind) -> char {
         DeviceKind::Mouse => g::MOUSE,
         DeviceKind::Gamepad => g::GAMEPAD,
         DeviceKind::Phone => g::PHONE,
+        DeviceKind::Pen => g::PEN,
+        DeviceKind::Dial => g::DIAL,
     }
 }
 /// The battery of a device is nobody's business until it runs out.
@@ -753,6 +758,14 @@ pub fn desk_name(st: &State, n: usize) -> String {
     }
 }
 fn desks(f: &mut Flow, st: &State) {
+    // Icon only: one round button in the manner of Start and Search, opening the panel above the bar.
+    if st.cfg.bar.desktops == Desks::Icon {
+        let icon = st.cfg.bar.icon_size;
+        f.add(H, |ui, r| {
+            ui.out.sprites.push(Sprite { key: DESKS.into(), r: r.center(icon, icon), draw: Drawn::Desks, badge: None, magnify: true });
+        });
+        return;
+    }
     let (c, edge) = (f.c, st.cfg.bar.edge);
     f.gap(8.0);
     for (n, d) in st.desks.all.iter().enumerate() {
@@ -1284,8 +1297,8 @@ fn weather_island(f: &mut Flow, st: &State) {
     let c = f.c;
     f.gap(12.0);
     if let Some(w) = &st.weather {
-        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-        f.gap(6.0);
+        f.add(20.0, |ui, r| draw_weather(ui.p, r.center(18.0, 18.0), w.sky, w.day, &c));
+        f.gap(5.0);
         f.text(&degrees(st, w.temp), 13.0, 600, c.text);
     } else {
         f.icon(g::SUN, 14.0, c.dim);
@@ -1347,9 +1360,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     let tasks = st.tasks_on(ctx.monitor);
+    // In a capsule shared with other islands the glass supplies the room at the ends, so the apps keep only the
+    // padding of their own slots there; alone, they add the five that made their own capsule look right.
+    let pad = if f.fused { 0.0 } else { 5.0 };
     if tasks.is_empty() {
         // No apps yet: the island keeps the two-tone All apps sign, not a separate Start button.
-        f.gap(5.0);
+        f.gap(pad);
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
             ui.out.sprites.push(Sprite { key: APPS_SIGN.into(), r: a.center(icon, icon), draw: Drawn::Art(Art::Apps), badge: None, magnify: true });
@@ -1358,10 +1374,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.pic = Some(APPS_SIGN.into());
             s.tip = Some(tr("All apps").into());
         });
-        f.gap(5.0);
+        f.gap(pad);
         return;
     }
-    f.gap(5.0);
+    f.gap(pad);
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
@@ -1451,7 +1467,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
     }
-    f.gap(5.0);
+    f.gap(pad);
 }
 
 /// What an agent is up to.
@@ -1798,7 +1814,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
         return;
     }
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false, fused: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
@@ -1818,9 +1834,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 draw_art(ui.p, r.center(s, s), Art::Home, c.accent, c.accent.mix(c.text, 0.55));
             }),
             (AtRest::Weather, Some(w)) => {
-                f.gap(16.0);
-                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
-                f.gap(8.0);
+                f.gap(14.0);
+                f.add(22.0, |ui, r| draw_weather(ui.p, r.center(20.0, 20.0), w.sky, w.day, &c));
+                f.gap(6.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
                 f.gap(8.0);
                 f.text(super::widgets::sky_name(w.sky), 12.5, 400, c.dim);
@@ -2096,9 +2112,9 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
-                f.gap(8.0);
-                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
-                f.gap(1.0);
+                f.gap(7.0);
+                f.add(20.0, |ui, r| draw_weather(ui.p, r.center(18.0, 18.0), w.sky, w.day, &c));
+                f.gap(4.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
                 f.gap(9.0);
             }
@@ -2349,16 +2365,25 @@ mod tests {
         use smooth_platform::desks;
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
-        st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
+        st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| desks::Desk { id: n.to_string(), name: name.to_string(), ..Default::default() }).collect();
+        // Icon only is one round button: 40 wide whatever desktop is showing, with the whole island opening the panel.
+        st.cfg.bar.desktops = Desks::Icon;
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None };
+        for n in 0..3 {
+            st.desks.shown = n;
+            assert_eq!(size(&st, &sh, ctx, Island::Desktops), (H, H));
+        }
+        assert!(matches!(whole(&st, Island::Desktops, 0), Some((_, Act::Toggle(What::Desktops)))));
+        assert_eq!((desk_name(&st, 0), desk_name(&st, 1)), ("Desktop 1".into(), "2 · Work".into()));
         for look in [Desks::Dots, Desks::Numbers] {
             st.cfg.bar.desktops = look;
             let w = [0, 1, 2].map(|n| {
                 st.desks.shown = n;
-                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0, keyboard: None }, Island::Desktops).0
+                size(&st, &sh, ctx, Island::Desktops).0
             });
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
+            assert!(whole(&st, Island::Desktops, 0).is_none(), "dots and numbers keep their single spots");
         }
-        assert_eq!((desk_name(&st, 0), desk_name(&st, 1)), ("Desktop 1".into(), "2 · Work".into()));
     }
 
     #[test]

@@ -376,11 +376,14 @@ pub fn draw(ui: &mut Ui) {
 
     let me = foot.cut_left(210.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    let avatar_tone = super::search::tint_color(&c, Tint::Violet);
+    let avatar_tone = super::search::near_color(&c, Tint::Violet);
     ui.p.fill(pic, 15.0, avatar_tone);
     let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
     let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, smooth_core::color::ink_on(avatar_tone));
+    match st.user_picture.as_deref().and_then(|p| st.icon(p)) {
+        Some(photo) => ui.p.image(&photo, pic, 15.0, 1.0),
+        None => ui.center(&initial, pic, 13.5, 600, smooth_core::color::ink_on(avatar_tone)),
+    }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
     ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in [
@@ -648,7 +651,7 @@ fn body_home(ui: &mut Ui) {
         let s = ui.spot(rect(head.x + 6.0, head.y, head.w - 12.0, head.h), label, 8.0, Act::StartPage(StartPage::Recent));
         s.tip = Some(label.into());
         ui.text(tr("Recent"), rect(head.x + 6.0, head.y, head.w - w - 24.0, head.h), 13.0, 600, c.dim);
-        let file_tone = super::search::tint_color(&c, Tint::Lime);
+        let file_tone = super::search::near_color(&c, Tint::Lime);
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
@@ -674,7 +677,7 @@ fn body_recent(ui: &mut Ui) {
         ui.empty(a, g::CLOCK, tr("No recent files"), "");
         return;
     }
-    let file_tone = super::search::tint_color(&c, Tint::Lime);
+    let file_tone = super::search::near_color(&c, Tint::Lime);
     for row in st.recent[..n].chunks(2) {
         for ((name, path), mut r) in row.iter().zip(a.cut_top(RECENT_ROW).columns(2, 6.0)) {
             r = r.inset(2.0, 2.0);
@@ -809,7 +812,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let mut side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
     if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        let q = st.query(Field::Search);
+        ui.empty(a, g::SEARCH, tr("Nothing found"), &q);
         return;
     }
     for (i, h) in st.results.iter().take(ROWS).enumerate() {

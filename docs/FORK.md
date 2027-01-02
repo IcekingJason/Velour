@@ -1,7 +1,7 @@
 # This fork: Velour, shaped for speed
 
 This repository is [IcekingJason/Velour](https://github.com/IcekingJason/Velour), a fork of
-[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1, released here as `0.7.2` and now `0.7.3`.
+[fursonek/smooth](https://github.com/fursonek/smooth) based on upstream 0.7.1, released here as `0.7.2` and now `0.7.4`.
 It stays under **GPL-3.0-only** like the original
 (`motion`, `shapes` and `compose` remain MIT or Apache-2.0, as upstream licenses them). The upstream project keeps its
 own copyright and authorship; everything added here is a modification, not a replacement, and `git log` shows exactly
@@ -652,6 +652,26 @@ minute while the island is on the bar and every ten without it. Existing configs
   Start tooltip) and opens Start on click.
 - **AI limits amber tint on the bar**: the bar rings and the three-ring glyph now lean towards amber when a limit is
   ahead of its even pace, matching the AI limits panel.
+
+### Fused islands: one capsule for each row
+
+- **Three capsules instead of many** (`[bar] fuse_islands = true`, off by default; *Settings → Bar → Layout → Fuse
+  islands in each row*): the islands at rest in the same row (left, middle or right) give up their own glass and share
+  one continuous capsule around all of them. Rows keep their members, order and drag-and-drop; an empty row draws no
+  capsule, so with the Windows-like layout the bar is three islands in all. The capsule is the hull of its row's
+  islands (`layout::capsules`, `core::layout::hull`), drawn as a real compositor `Glass` in `overlay.rs` with the same
+  springs, hover lift, shadow and glass style as the islands, and the same way in `--render` pictures. When the pill
+  comes out alone or the bar steps aside, every island shows its own glass again; with the whole-strip backing the
+  shared capsules stay bare so the strip is still the only glass. The input region covers the capsule between its
+  islands, so clicks on the padding behave like the rest of the bar.
+- **Fused spacing**: inside a shared capsule the old 8 px gap between separate islands is gone. Members of one row sit
+  next to each other, the capsule reaches `layout::FUSE_PAD` (4 px) past its first and last island, and a row with
+  only one island keeps that island's own shape without the extra pad. The apps island drops the 5 px at either end
+  of its own capsule while fused, so Start, Search, the desktops button and the app slots share one icon rhythm, and
+  a row of two islands takes exactly the room it did before. Rows still keep `layout::GAP` from one another and from
+  the screen edge, on upright bars the same rules run down the column, and drag targets (`layout::drop_at_fused`) are
+  judged against the fused places. While a panel grows out of an island (non-floating panels), the row keeps the old
+  spacing with its own glass and fuses again once the panel has gone.
 
 ### Plug-in modules and uAPI (scaffold only)
 

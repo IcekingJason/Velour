@@ -44,9 +44,17 @@ pub enum What {
     Search,
     /// Apps in the background (notification area icons) in a small panel of their own, anchored to its button on the bar.
     Background,
+    /// All virtual desktops as cards of their pictures, with the apps each one holds.
+    Desktops,
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// Every notification, opened from the Home hub.
+    Notes,
+    /// Every to-do, opened from the Home tile.
+    Todos,
+    /// Live status in full: the permissions in use and every agent, opened from the status capsule on Home and from the Agents pill. Each row opens its session or its settings.
+    Agents,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -380,13 +388,20 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
-    EndTask(String),
+    /// All programs of an app, or only that of one window.
+    EndTask(String, Option<isize>),
     EndProcess(u32),
     EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
     Desktop(usize),
+    /// From the desktops panel: go to that desktop, or only close the panel when it is the one already shown.
+    DeskSwitch(usize),
+    /// From the desktops panel: add a desktop and leave the panel open.
+    DeskAdd,
+    /// From the desktops panel: close the one shown and leave the panel open.
+    DeskClose,
     NewDesktop,
     CloseDesktop,
     TaskView,
@@ -768,6 +783,28 @@ impl TrayDrag {
     }
 }
 
+/// Groups the windows `(desktop id, app id)` under the desktops that exist: every desktop gets an entry, a window of an
+/// unknown desktop is left out, and no more than four distinct app pictures are kept per desktop.
+pub fn gather_desk_apps(desks: &[os::desks::Desk], windows: impl IntoIterator<Item = (String, String)>) -> HashMap<String, DeskApps> {
+    let mut grouped: HashMap<String, DeskApps> = desks.iter().map(|d| (d.id.clone(), DeskApps::default())).collect();
+    for (desk, id) in windows {
+        let Some(entry) = grouped.get_mut(&desk) else { continue };
+        entry.windows += 1;
+        if !id.is_empty() && entry.icons.len() < 4 && !entry.icons.iter().any(|known| known == &id) {
+            entry.icons.push(id);
+        }
+    }
+    grouped
+}
+
+/// What one virtual desktop holds: its distinct app pictures (at most four, in the order the windows come) and how
+/// many windows it has in all.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DeskApps {
+    pub icons: Vec<String>,
+    pub windows: u32,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -857,6 +894,8 @@ pub struct State {
     pub night: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// Whether the screen is being shared, recorded or mirrored right now.
+    pub sharing: bool,
     /// The drives that can be pulled out, and the numbers of those that somebody wants to.
     pub drives: Vec<os::drives::Drive>,
     pub ejecting: Vec<u32>,
@@ -924,6 +963,10 @@ pub struct State {
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
     pub desks: os::desks::Desks,
+    /// The real picture of each virtual desktop, by its id, loaded while the desktops panel is open.
+    pub desk_walls: HashMap<String, Rc<Bitmap>>,
+    /// The apps on each virtual desktop, by its id, gathered while the desktops panel is open.
+    pub desk_apps: HashMap<String, DeskApps>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     /// The last results applied from Search, newest first (at most `smooth_core::search::HISTORY_MAX`).
@@ -1089,6 +1132,7 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
+            sharing: false,
             tasks: vec![],
             jumps: vec![],
             in_tray: false,
@@ -1164,6 +1208,8 @@ impl State {
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
+            desk_walls: Default::default(),
+            desk_apps: Default::default(),
             wallpapers: vec![],
             recent: vec![],
             search_history: vec![],
@@ -1241,13 +1287,21 @@ impl State {
             return;
         }
         let look = &self.cfg.look;
-        self.pal = Palette::new(dark, accent, look.tint);
+        let mut pal = Palette::new(dark, accent, look.tint);
+        if look.accent == "monet" {
+            pal = pal.with_families(self.monet_palette);
+        }
+        pal = pal.with_wall_tint(self.monet, look.wall_tint);
         let line = match look.border {
-            Border::Normal => return,
+            Border::Normal => {
+                self.pal = pal;
+                return;
+            }
             Border::Clear if dark => Color::WHITE.alpha(0.45),
             Border::Clear => Color::BLACK.alpha(0.30),
             Border::Off => Color::WHITE.alpha(0.0),
         };
+        self.pal = pal;
         self.pal.rim = (line, line.alpha(line.a * 0.6));
     }
     pub fn today(&self) -> Date {
@@ -1329,11 +1383,19 @@ impl State {
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }
+    /// What is currently in a field including any active IME composition (preedit), for live search and filtering.
+    pub fn query(&self, f: Field) -> std::borrow::Cow<'_, str> {
+        match self.drafts.get(&f) {
+            Some(t) if t.composing() => std::borrow::Cow::Owned(t.display_text()),
+            Some(t) => std::borrow::Cow::Borrowed(t.text.as_str()),
+            None => std::borrow::Cow::Borrowed(""),
+        }
+    }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.
     pub fn newest(&self) -> usize {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
-        self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
+        self.clips.iter().position(|id| !kept(id)).filter(|_| self.query(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for. An icon that came back empty is
     /// asked for again a couple of times, each after a longer pause (2 s, then 4 s); after three failures the letter
@@ -1381,7 +1443,13 @@ impl State {
     }
     pub fn sender_of(&self, id: &str, name: &str) -> String {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
+        // Packaged programs send notifications under handler ids of their package, such as
+        // `Phone_...!YourPhoneNotifications_...`, while the app with the icon and name is `Phone_...!App`.
+        let package = |a: &str| id.split_once('!').zip(a.split_once('!')).is_some_and(|((p, _), (q, _))| p.eq_ignore_ascii_case(q));
+        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len())).or_else(|| {
+            let same = || self.apps.iter().filter(|a| package(&a.id));
+            same().clone().find(|a| a.id.split_once('!').is_some_and(|(_, app)| app.eq_ignore_ascii_case("App"))).or_else(|| same().min_by_key(|a| a.id.len()))
+        });
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).to_string()
     }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
@@ -1485,6 +1553,14 @@ impl State {
         } else {
             all
         }
+    }
+    /// The programs behind the windows of an app, or behind one of them: each window can have its own.
+    pub fn programs(&self, id: &str, window: Option<isize>) -> Vec<u32> {
+        let own = |w: &&os::wins::Win| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && window.is_none_or(|h| h == w.hwnd);
+        let mut pids: Vec<u32> = self.wins.iter().filter(own).map(|w| w.pid).collect();
+        pids.sort_unstable();
+        pids.dedup();
+        pids
     }
     /// The window that a button stands for, if each has its own.
     pub fn one(&self, t: &Task) -> Option<&os::wins::Win> {
@@ -1784,6 +1860,18 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn a_notification_handler_finds_its_packaged_app() {
+        let app = |id: &str, name: &str| os::apps::App { id: id.into(), name: name.into(), ..Default::default() };
+        let st = with(vec![app("Microsoft.YourPhone_8wekyb3d8bbwe!App", "手机连接"), app("Other!App", "Other")]);
+        assert_eq!(st.sender_of("Microsoft.YourPhone_8wekyb3d8bbwe!YourPhoneNotifications_com.meituan.imeituan", ""), "Microsoft.YourPhone_8wekyb3d8bbwe!App");
+        assert_eq!(st.sender_of("Microsoft.YourPhone_8wekyb3d8bbwe!App", ""), "Microsoft.YourPhone_8wekyb3d8bbwe!App");
+        assert_eq!(st.sender_of("Other!Handler", "Other"), "Other!App");
+        // Programs that are not packaged keep the dot-suffix and name fallbacks.
+        let st = with(vec![app("Mail.Work", "Mail")]);
+        assert_eq!(st.sender_of("Mail.Work.Inbox", ""), "Mail.Work");
+        assert_eq!(st.sender_of("unknown", "Mail"), "Mail.Work");
     }
     #[test]
     fn movement_and_saving_follow_windows_unless_told_otherwise() {
@@ -2143,6 +2231,26 @@ pub mod tests {
         assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
     }
     #[test]
+    fn monet_colours_the_accent_families_and_the_glass() {
+        use smooth_core::color::{readable, rgb, Palette};
+        let mut st = with(vec![]);
+        st.monet = rgb(0x4f7fd9);
+        st.monet_palette = std::array::from_fn(|i| smooth_core::color::Color::from_hsl(i as f32 * 60.0, 0.55, 0.55));
+        st.cfg.look.accent = "monet".into();
+        st.cfg.look.border = Border::Normal;
+        st.cfg.look.wall_tint = 1.0;
+        st.colour(true, st.monet);
+        assert_eq!(st.pal.accent, st.monet);
+        for i in 0..6 {
+            assert_eq!(st.pal.families[i], readable(st.monet_palette[i]), "family {i}");
+        }
+        assert_ne!(st.pal.tint, Palette::new(true, st.monet, st.cfg.look.tint).tint, "the glass takes the wallpaper tint");
+        // Another accent keeps the quiet default families, so Monet is the only thing that swaps them.
+        st.cfg.look.accent = "windows".into();
+        st.colour(true, rgb(0x7aa2f7));
+        assert_eq!(st.pal.families, Palette::new(true, rgb(0x7aa2f7), st.cfg.look.tint).families);
+    }
+    #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
@@ -2156,5 +2264,20 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn query_includes_active_ime_preedit() {
+        let mut st = with(vec![]);
+        assert_eq!(st.query(Field::Search), "");
+        st.drafts.entry(Field::Search).or_default().set_preedit("zalo", 4);
+        assert_eq!(st.query(Field::Search), "zalo");
+        assert_eq!(st.draft(Field::Search), "");
+        let t = st.drafts.entry(Field::Search).or_default();
+        t.commit_preedit("zalo");
+        t.insert(" ");
+        t.set_preedit("pc", 2);
+        assert_eq!(st.query(Field::Search), "zalo pc");
+        st.drafts.get_mut(&Field::Search).unwrap().preedit = None;
+        assert_eq!(st.query(Field::Search), "zalo ");
     }
 }

@@ -18,6 +18,8 @@ pub struct Desk {
     pub id: String,
     /// The one it was given, or nothing.
     pub name: String,
+    /// The picture this desktop shows, or nothing when it shares the one of Windows.
+    pub wallpaper: String,
 }
 /// All of them in order; there is always one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,10 +38,15 @@ fn guid(b: &[u8; 16]) -> String {
     let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02X}")).collect::<String>();
     format!("{{{a:08X}-{b:04X}-{c:04X}-{}-{}}}", hex(&d[..2]), hex(&d[2..]))
 }
+/// The same text for a desktop id that other interfaces give as a `GUID`.
+pub fn format_guid(g: &windows::core::GUID) -> String {
+    let d = g.data4;
+    format!("{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}", g.data1, g.data2, g.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+}
 /// `ids` holds one after the other, `shown` one of them.
-fn sort_out(ids: &[u8], shown: &[u8], name: impl Fn(&str) -> String) -> Desks {
+fn sort_out(ids: &[u8], shown: &[u8], name: impl Fn(&str) -> String, wallpaper: impl Fn(&str) -> String) -> Desks {
     let ids = ids.as_chunks::<16>().0;
-    let all: Vec<Desk> = ids.iter().map(guid).map(|id| Desk { name: name(&id), id }).collect();
+    let all: Vec<Desk> = ids.iter().map(guid).map(|id| Desk { name: name(&id), wallpaper: wallpaper(&id), id }).collect();
     if all.is_empty() {
         return Desks::default();
     }
@@ -47,8 +54,11 @@ fn sort_out(ids: &[u8], shown: &[u8], name: impl Fn(&str) -> String) -> Desks {
 }
 fn read() -> Desks {
     let bytes = |name| util::reg_bytes(HKEY_CURRENT_USER, PLACE, name).unwrap_or_default();
-    let name = |id: &str| util::reg_text(HKEY_CURRENT_USER, &format!(r"{PLACE}\Desktops\{id}"), "Name").unwrap_or_default().trim().into();
-    sort_out(&bytes("VirtualDesktopIDs"), &bytes("CurrentVirtualDesktop"), name)
+    let field = |kind: &str| {
+        let kind = kind.to_string();
+        move |id: &str| util::reg_text(HKEY_CURRENT_USER, &format!(r"{PLACE}\Desktops\{id}"), &kind).unwrap_or_default().trim().into()
+    };
+    sort_out(&bytes("VirtualDesktopIDs"), &bytes("CurrentVirtualDesktop"), field("Name"), field("Wallpaper"))
 }
 
 struct Event(HANDLE);
@@ -140,13 +150,15 @@ mod tests {
         let one = [0xE9, 0x7D, 0xC4, 0x1E, 0xD0, 0x7F, 0x08, 0x49, 0xBB, 0x01, 0x0D, 0x64, 0xAB, 0x0A, 0xFC, 0x7A];
         let two = [0x40, 0x21, 0x34, 0xC8, 0xF0, 0x4C, 0xD0, 0x47, 0xA2, 0xB2, 0x6C, 0xA1, 0x17, 0x0E, 0xB8, 0x86];
         let name = |id: &str| if id.starts_with("{C8") { "Work".to_string() } else { String::new() };
+        // A desktop's own picture lives in the same key as its name.
+        let wallpaper = |id: &str| if id.starts_with("{C8") { r"C:\Pictures\work.jpg".to_string() } else { String::new() };
         // Something half written at the end does no harm.
-        let d = sort_out(&[&one[..], &two, &[0xAA, 0xBB]].concat(), &two, name);
-        assert_eq!(d.all[0], Desk { id: "{1EC47DE9-7FD0-4908-BB01-0D64AB0AFC7A}".into(), name: String::new() });
-        assert_eq!(d.all[1], Desk { id: "{C8342140-4CF0-47D0-A2B2-6CA1170EB886}".into(), name: "Work".into() });
+        let d = sort_out(&[&one[..], &two, &[0xAA, 0xBB]].concat(), &two, name, wallpaper);
+        assert_eq!(d.all[0], Desk { id: "{1EC47DE9-7FD0-4908-BB01-0D64AB0AFC7A}".into(), name: String::new(), wallpaper: String::new() });
+        assert_eq!(d.all[1], Desk { id: "{C8342140-4CF0-47D0-A2B2-6CA1170EB886}".into(), name: "Work".into(), wallpaper: r"C:\Pictures\work.jpg".into() });
         assert_eq!((d.all.len(), d.shown), (2, 1));
-        assert_eq!(sort_out(&one, &[], name).shown, 0);
-        assert_eq!(sort_out(&[], &two, name), Desks::default(), "nobody has made a second one yet");
+        assert_eq!(sort_out(&one, &[], name, wallpaper).shown, 0);
+        assert_eq!(sort_out(&[], &two, name, wallpaper), Desks::default(), "nobody has made a second one yet");
     }
     #[test]
     fn watching_ends_when_nobody_cares() {

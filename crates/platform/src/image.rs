@@ -3,6 +3,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt16, PROPVARIANT};
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -110,6 +111,53 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
         Ok(Pixels { w, h, bgra })
     }
 }
+/// The EXIF orientation of a frame, 1 when it has none or it cannot be read.
+fn orientation(fr: &IWICBitmapFrameDecode) -> u16 {
+    unsafe {
+        let Ok(reader) = fr.GetMetadataQueryReader() else { return 1 };
+        for name in ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}", "/eXIf/ifd/{ushort=274}"] {
+            let mut v = PROPVARIANT::default();
+            let name = HSTRING::from(name);
+            if reader.GetMetadataByName(PCWSTR(name.as_ptr()), &mut v).is_ok() {
+                let o = PropVariantToUInt16(&v).unwrap_or(1);
+                let _ = PropVariantClear(&mut v);
+                if (1..=8).contains(&o) {
+                    return o;
+                }
+            }
+        }
+        1
+    }
+}
+/// Turn decoded pixels the way their EXIF orientation says they should be seen.
+fn orient(p: Pixels, o: u16) -> Pixels {
+    if !(2..=8).contains(&o) {
+        return p;
+    }
+    let (w, h) = (p.w, p.h);
+    let (ow, oh) = if o >= 5 { (h, w) } else { (w, h) };
+    let mut out = vec![0; p.bgra.len()];
+    let copy = |out: &mut [u8], dx: u32, dy: u32, at: usize| {
+        let to = ((dy * ow + dx) * 4) as usize;
+        out[to..to + 4].copy_from_slice(&p.bgra[at..at + 4]);
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let at = ((y * w + x) * 4) as usize;
+            let (dx, dy) = match o {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (h - 1 - y, x),
+                7 => (h - 1 - y, w - 1 - x),
+                _ => (y, w - 1 - x),
+            };
+            copy(&mut out, dx, dy, at);
+        }
+    }
+    Pixels { w: ow, h: oh, bgra: out }
+}
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
     unsafe {
@@ -126,7 +174,9 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        let turn = orientation(&fr);
+        let p = copy_out(&f, &fr.cast()?, max)?;
+        Ok(orient(p, turn))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
@@ -146,7 +196,9 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        let turn = orientation(&fr);
+        let p = copy_out(&f, &fr.cast()?, max)?;
+        Ok(orient(p, turn))
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
@@ -330,6 +382,20 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exif_orientation_turns_the_picture_the_right_way() {
+        // Three rows of two pixels, each marked with its place.
+        let p = Pixels { w: 2, h: 3, bgra: (0..6).flat_map(|i| [i as u8, 0, 0, 255]).collect() };
+        let at = |p: &Pixels, x: u32, y: u32| p.bgra[((y * p.w + x) * 4) as usize];
+        let r = orient(p.clone(), 6);
+        assert_eq!((r.w, r.h), (3, 2));
+        assert_eq!([(2, 0), (1, 0), (0, 0), (2, 1), (1, 1), (0, 1)].map(|(x, y)| at(&r, x, y)), [0, 2, 4, 1, 3, 5]);
+        let r = orient(p.clone(), 8);
+        assert_eq!((r.w, r.h), (3, 2));
+        assert_eq!([(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)].map(|(x, y)| at(&r, x, y)), [1, 3, 5, 0, 2, 4]);
+        assert_eq!((orient(p.clone(), 1).w, orient(p.clone(), 1).h), (2, 3));
+        assert_eq!(at(&orient(p, 3), 0, 0), 5);
+    }
     #[test]
     fn only_full_squares_lose_their_corners() {
         let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];

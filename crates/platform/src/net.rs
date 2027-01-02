@@ -2,7 +2,7 @@
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
+use smooth_core::bluetooth::{devices, named, Level, Paired};
 use smooth_core::hush::{out, Hush};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -442,14 +442,10 @@ fn paired() -> Vec<Bluetooth> {
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, DEVICE, MAJOR, MINOR, APPEARANCE]))?.join()?;
         let one = |d: DeviceInformation| {
             let p = d.Properties().ok()?;
-            let class = property(&p, MAJOR).zip(property(&p, MINOR));
-            Some(Paired {
-                name: d.Name().ok()?.to_string(),
-                connected: property(&p, CONNECTED).unwrap_or(false),
-                low_energy,
-                container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()),
-                kind: kind(class, property(&p, APPEARANCE)),
-            })
+            let name = d.Name().ok()?.to_string();
+            let class = property::<u16>(&p, MAJOR).zip(property::<u16>(&p, MINOR));
+            let kind = named(&name, class, property(&p, APPEARANCE));
+            Some(Paired { name, connected: property(&p, CONNECTED).unwrap_or(false), low_energy, container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()), kind })
         };
         Ok(all.into_iter().filter_map(one).collect())
     };

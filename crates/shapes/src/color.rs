@@ -157,7 +157,6 @@ pub fn monet(rgba: &[u8]) -> Option<Monet> {
     }
     // The blended hue is the weighted mean on the colour wheel: `(cos h, sin h)` added up, not hues averaged.
     let (mut x, mut y, mut sat, mut lit) = (0f32, 0f32, 0f32, 0f32);
-    let mut families: [Option<Color>; 6] = [None; 6];
     for i in 0..6 {
         if w[i] == 0.0 {
             continue;
@@ -169,16 +168,26 @@ pub fn monet(rgba: &[u8]) -> Option<Monet> {
         y += r.sin() * w[i];
         sat += s * w[i];
         lit += l * w[i];
-        families[i] = Some(vivid(c));
     }
     let hue = y.atan2(x).to_degrees().rem_euclid(360.0);
+    // Vivid, legible tones: saturation and lightness stay in a band where the wallpaper's moods survive.
     let sat = (sat / total).clamp(0.55, 0.85);
     let lit = (lit / total).clamp(0.58, 0.68);
     let accent = readable(Color::from_hsl(hue, sat, lit));
-    // Six colours for the palette: what the image has in each family, and for a family it has not, a quiet shade
-    // of the blended accent a sixth of the wheel away; each leans a little towards the accent so they belong together.
+    // Six colours for the palette: each family keeps its own place on the wheel and leans towards the blended
+    // hue so they belong together; families the wallpaper lacks get a clear tone of that place on the wheel.
     let palette = std::array::from_fn(|i| {
-        let c = families[i].unwrap_or_else(|| Color::from_hsl(hue + i as f32 * 60.0 + 30.0, 0.35, 0.66));
+        let center = i as f32 * 60.0 + 30.0;
+        let (h, s, l) = if w[i] > 0.0 {
+            let c = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
+            let (h, s, l) = c.hsl();
+            let lean = ((hue - h + 540.0) % 360.0) - 180.0;
+            (h + lean * 0.18, s.clamp(0.55, 0.80), l.clamp(0.58, 0.68))
+        } else {
+            let lean = ((hue - center + 540.0) % 360.0) - 180.0;
+            (center + lean * 0.28, 0.54, 0.64)
+        };
+        let c = Color::from_hsl(h.rem_euclid(360.0), s, l);
         readable(c.mix(accent, 0.22))
     });
     Some(Monet { palette, accent })
@@ -236,6 +245,8 @@ pub struct Palette {
     /// Six tones for controls by kind: warm, lime, mint, cool, violet and pink. They start as quiet pastels and,
     /// when the Monet accent is chosen, become the wallpaper's six families, each made readable on this theme.
     pub families: [Color; 6],
+    /// Whether the tones above came from the wallpaper's Monet palette.
+    pub monet: bool,
     /// Glass tint, top and bottom.
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
@@ -271,6 +282,7 @@ impl Palette {
                 accent,
                 on_accent,
                 families: [rgb(0xffd27a), rgb(0xd7e484), rgb(0x86e3b9), rgb(0x8cc8ff), rgb(0xc7b3ff), rgb(0xff9dc0)],
+                monet: false,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
                 rim: (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.048)),
@@ -301,6 +313,7 @@ impl Palette {
                 accent,
                 on_accent: Color::WHITE,
                 families: [rgb(0xb45309), rgb(0x5c7a16), rgb(0x0b7f57), rgb(0x1a64c9), rgb(0x6737d6), rgb(0xc2185b)],
+                monet: false,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: (Color::WHITE.alpha(0.7), Color::WHITE.alpha(0.21)),
@@ -330,7 +343,21 @@ impl Palette {
     /// Replaces the six tones by the wallpaper's Monet palette, each made readable on this theme.
     pub fn with_families(mut self, families: [Color; 6]) -> Self {
         self.families = std::array::from_fn(|i| self.readable_on(families[i]));
+        self.monet = true;
         self
+    }
+
+    /// A tone close to the wallpaper's main hue: for the main surfaces that should feel like one family instead
+    /// of six unrelated colours. Without Monet this is simply the semantic family.
+    pub fn near(&self, family: usize) -> Color {
+        if !self.monet {
+            return self.families[family % 6];
+        }
+        let (h, s, l) = self.accent.hsl();
+        let i = family % 6;
+        let offsets = [-40.0, -24.0, -8.0, 8.0, 24.0, 40.0];
+        let scale = [0.78, 0.86, 0.94, 1.0, 0.92, 0.84];
+        self.readable_on(Color::from_hsl((h + offsets[i]).rem_euclid(360.0), (s * scale[i]).clamp(0.32, 0.86), l))
     }
 
     /// Mixes the glass tint towards a colour taken from the wallpaper (Monet), `amount` from 0 to 1. The glass keeps
@@ -374,6 +401,7 @@ impl Palette {
             accent,
             on_accent,
             families: [c.text; 6],
+            monet: false,
             tint: (c.window, c.window),
             solid: c.window,
             rim: (c.text, c.text),

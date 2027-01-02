@@ -3,7 +3,9 @@ pub mod background;
 pub mod bar;
 pub mod clips;
 pub mod clock;
+pub mod desktops;
 pub mod home;
+pub mod home_classic;
 pub mod marks;
 pub mod menu;
 pub mod module;
@@ -71,8 +73,12 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::Search => tr("Search").into(),
         What::Background => tr("Tray icons").into(),
+        What::Desktops => tr("Virtual desktops").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
+        What::Notes => tr("Notifications").into(),
+        What::Todos => tr("To do").into(),
+        What::Agents => tr("Live status").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -126,9 +132,15 @@ pub fn topics(w: &What) -> u32 {
         What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
         // The background apps panel lives on its own, outside quick settings; it follows tray, icon and device changes.
         What::Background => TRAY | ICONS | STATS | VIEW,
+        // The desktops panel follows the desktops, their windows, their pictures and the desktop that is showing.
+        What::Desktops => APPS | ICONS | WALL | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Notes => NOTES | ICONS | VIEW | EDIT | LISTS | CLOCK,
+        What::Todos => LISTS | ICONS | VIEW | EDIT | CLOCK,
+        // Agents and permissions arrive through APPS/PILL and PRIVACY; the rest keeps the panel live while it is open.
+        What::Agents => APPS | PILL | PRIVACY | ICONS | VIEW | EDIT | LISTS | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -212,9 +224,12 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Calendar => ("calendar".into(), String::new()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
+        What::Notes => ("notes".into(), String::new()),
+        What::Todos => ("todos".into(), String::new()),
+        What::Agents => ("agents".into(), String::new()),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start-{:?}-{}", st.start_page, st.draft(Field::Search).trim().is_empty()), String::new()),
-        What::Search => (format!("search{}", st.draft(Field::Search).trim().is_empty()), String::new()),
+        What::Start => (format!("start-{:?}-{}", st.start_page, st.query(Field::Search).trim().is_empty()), String::new()),
+        What::Search => (format!("search{}", st.query(Field::Search).trim().is_empty()), String::new()),
         What::Plugin => (format!("plugin:{}", st.module.as_ref().map_or("", |p| p.module.as_str())), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
@@ -236,8 +251,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Search => search::size(st, ctx),
         What::Background => background::size(st, ctx),
+        What::Desktops => desktops::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(st, ctx),
+        What::Notes => home::notes_size(st, ctx),
+        What::Todos => home::todos_size(st, ctx),
+        What::Agents => home::agents_size(st, ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -286,8 +305,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::StartFolder(_) => start::folder(ui),
         What::Search => search::draw(ui),
         What::Background => background::draw(ui),
+        What::Desktops => desktops::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
+        What::Notes => home::notes_draw(ui),
+        What::Todos => home::todos_draw(ui),
+        What::Agents => home::agents_draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -315,12 +338,17 @@ pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
-        What::Home | What::Player => home::body(ui),
+        What::Home => home::body(ui, false),
+        What::Player => home::body(ui, true),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Search => search::body(ui),
         What::Background => background::body(ui),
+        What::Desktops => desktops::body(ui),
         What::Clips => clips::body(ui),
+        What::Notes => home::notes_body(ui),
+        What::Todos => home::todos_body(ui),
+        What::Agents => home::agents_body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

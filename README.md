@@ -14,7 +14,7 @@
 Velour takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7.3, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.7.4, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `velour --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
@@ -145,8 +145,13 @@ and *Islands* chooses one of them: whether it has a bar, when that hides, and wh
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
-*Settings → Islands → Virtual desktops* shows them as dots or numbers. Click one to go there, or the one you are on for Task View. The wheel
-goes to the next, and a right click opens a menu to add or close one.
+*Settings → Islands → Virtual desktops → On the desktops island* chooses how they look: **Icon only** (the default), **Dots**,
+or **Numbers**. With *Icon only* the island is one round, two-tone button after the Fluent “Task view settings” glyph; clicking it
+opens the virtual desktops panel above the bar. The panel shows every desktop as a card with its real wallpaper, its number, its name
+(or *Desktop N*), the apps open on it and a mark on the one showing; a *New desktop* card adds another and keeps the panel open, and
+the footer has *Task View* and *Close current desktop* (not for the last one). Clicking another card switches to it and puts the
+panel away; clicking the current one only puts it away. The wheel still goes to the next desktop. *Dots* and *Numbers* keep the
+direct buttons and their right-click menu.
 
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Apps and windows → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.

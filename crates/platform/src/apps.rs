@@ -267,6 +267,10 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
     if crate::util::run(&program, &args, false) {
         return Ok(true);
     }
+    // Asked through Explorer, there is no error that would say more.
+    if crate::wins::raised() {
+        return Err(String::new());
+    }
     let e = Error::from_thread();
     if e.code() == ERROR_CANCELLED.to_hresult() {
         Ok(false)
@@ -402,16 +406,15 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
 /// Is there an icon in this program, or in what a shortcut names? Some only give one to their windows.
 pub fn has_icon(path: &str) -> bool {
     let any = |p: PCWSTR| unsafe { ExtractIconExW(p, -1, None, None, 0) > 0 };
-    if !path.to_lowercase().ends_with(".lnk") {
-        return any(PCWSTR(HSTRING::from(path).as_ptr()));
-    }
     let named = || unsafe {
         let x: IExtractIconW = item(path).ok()?.BindToHandler(None, &BHID_SFUIObject).ok()?;
         let (mut file, mut index, mut how) = ([0u16; 1024], 0, 0);
         x.GetIconLocation(GIL_FORSHELL, &mut file, &mut index, &mut how).ok()?;
         (how & GIL_NOTFILENAME == 0 && file[0] != 0 && any(PCWSTR(file.as_ptr()))).then_some(())
     };
-    named().is_some() || any(PCWSTR(HSTRING::from(behind(path).0).as_ptr()))
+    let own = if path.to_lowercase().ends_with(".lnk") { named().is_some() } else { any(PCWSTR(HSTRING::from(path).as_ptr())) };
+    // Windows lists many programs by a folder it knows, as in `{1AC14E77-…}\cmd.exe`. That is no place on the disk.
+    own || any(PCWSTR(HSTRING::from(behind(path).0).as_ptr()))
 }
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
@@ -491,6 +494,11 @@ fn invoke(path: &str, part: &str) -> Result<()> {
 }
 /// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
 pub fn draw_on(path: &str) -> bool {
+    // The Snipping Tool would get the rights of an administrator from us, and the desktop cannot hand it a file. It can
+    // with Paint; not every Windows has something else that edits pictures.
+    if crate::wins::raised() {
+        return open_files("Microsoft.Paint_8wekyb3d8bbwe!App", "", &[path.into()]);
+    }
     unsafe {
         let snip = || -> Result<u32> {
             let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
@@ -502,10 +510,27 @@ pub fn draw_on(path: &str) -> bool {
     }
 }
 /// What a program that sends notifications calls itself; empty if nobody knows.
-pub fn sender_name(id: &str) -> String {
+fn sender_name_of(id: &str) -> Option<String> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
-    own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
+    own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@'))
+        .or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) })
+        .filter(|n| !n.is_empty())
+}
+pub fn sender_name(id: &str) -> String {
+    if let Some(name) = sender_name_of(id) {
+        return name;
+    }
+    // A notification handler under a package (e.g. `Package!SomeHandler`) shares the name and icon of the package's
+    // main app entry `Package!App`.
+    if let Some((package, app)) = id.split_once('!') {
+        if !app.eq_ignore_ascii_case("App") {
+            if let Some(name) = sender_name_of(&format!("{package}!App")) {
+                return name;
+            }
+        }
+    }
+    String::new()
 }
 /// Who hears about clicks on the notifications of a program: a class it names in the registry, in its package or in its
 /// shortcut.
@@ -568,6 +593,10 @@ pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
+    // Not every Windows lists it, and the desktop, which opens it then, does not say so.
+    if id == EXPLORER && !admin && crate::wins::raised() {
+        return crate::util::open(&crate::util::explorer());
+    }
     let direct = id.contains(":\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
@@ -592,6 +621,10 @@ pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
         return crate::util::run(id, &args(""), false);
     }
     if id.contains('!') {
+        // Asked for by us, even an app from the Store gets our rights. The desktop can only pass the files as arguments.
+        if crate::wins::raised() {
+            return crate::util::run(&format!("shell:AppsFolder\\{id}"), &args(""), false);
+        }
         // It says yes to the usual way, but may open without the picture.
         if id.starts_with("Microsoft.ScreenSketch_") && files.iter().all(|f| open_with(f, "screensketch")) {
             return true;
@@ -1005,8 +1038,10 @@ mod tests {
     }
     #[test]
     fn programs_with_and_without_an_icon() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
+        assert!(has_icon(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe"), "how the Start menu calls it");
     }
     #[test]
     fn a_shortcut_of_a_program_without_an_icon_has_none_either() {

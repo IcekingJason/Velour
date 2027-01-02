@@ -111,8 +111,9 @@ choice!(
     AtRest { Greeting, Date, Weather, Words, Dot, Home, Nothing }
 );
 choice!(
-    /// How the virtual desktops look on their island.
-    Desks { Dots, Numbers }
+    /// How the virtual desktops look on their island: a single two-tone icon that opens the desktops panel, dots,
+    /// or numbers.
+    Desks { Icon, Dots, Numbers }
 );
 choice!(
     /// What the wheel does over the bar: change the volume, over the pill and the status, or go to another virtual desktop.
@@ -549,6 +550,9 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// The islands on each side of the bar share one capsule of glass: a capsule for the left row, one for the middle
+    /// and one for the right. Empty rows show none.
+    pub fuse_islands: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -1229,6 +1233,7 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            fuse_islands: false,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1251,7 +1256,7 @@ impl Default for Bar {
             drive: String::new(),
             adapter: String::new(),
             bits: false,
-            desktops: Desks::Dots,
+            desktops: Desks::Icon,
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,
             card: String::new(),
@@ -1715,6 +1720,17 @@ mod tests {
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
     }
     #[test]
+    fn virtual_desktops_start_as_the_icon_and_the_older_looks_still_read() {
+        assert_eq!(Config::default().bar.desktops, Desks::Icon);
+        for (text, want) in [("icon", Desks::Icon), ("dots", Desks::Dots), ("numbers", Desks::Numbers)] {
+            let c = Config::parse(&format!("[bar]\ndesktops = \"{text}\"\n"));
+            assert_eq!(c.bar.desktops, want);
+        }
+        // An older file without the setting takes the new default.
+        assert_eq!(Config::parse("[bar]\nedge = \"top\"\n").bar.desktops, Desks::Icon);
+    }
+
+    #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
         use Tile::*;
         let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]");
@@ -2114,6 +2130,15 @@ mod tests {
         }
         assert!(Engine::KNOWN.iter().all(|k| site(k.2).is_some()));
         assert_eq!(Engine::KNOWN.len() + 1, Engine::ALL.len());
+    }
+    #[test]
+    fn fused_islands_are_an_appearance_switch_of_their_own() {
+        assert!(!Config::default().bar.fuse_islands);
+        let c = Config::parse("[bar]\nfuse_islands = true\n");
+        assert!(c.bar.fuse_islands);
+        // It leaves the ready-made layouts and the places of the islands as they are.
+        assert_eq!((c.bar.layout(), c.bar.order, c.bar.left, c.bar.right), (Some(Layout::Middle), Bar::default().order, Bar::default().left, Bar::default().right));
+        assert!(Config::default().with("bar.fuse_islands=true").unwrap().bar.fuse_islands);
     }
     #[test]
     fn values_are_clamped() {

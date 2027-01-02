@@ -1,6 +1,6 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
 use crate::image::{self, Pixels};
-use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
+use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text, Question};
 use crate::Post;
 use smooth_core::config::Profile;
 use smooth_core::layout::{follow_room, land, Sides};
@@ -9,7 +9,7 @@ use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -21,8 +21,10 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
+use windows::Win32::System::Variant::VT_EMPTY;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -42,8 +44,26 @@ pub struct Win {
 #[derive(Clone)]
 struct Owner {
     aumid: String,
+    explicit: bool,
     exe: String,
     pid: u32,
+}
+impl Owner {
+    /// A window can name itself after it appeared, or change that name while it lives.
+    /// If the explicit ID was removed, fall back to the process again; an unreadable store is not a removal.
+    fn refresh(&mut self, h: HWND) {
+        match window_aumid(h) {
+            Ok(Some(aumid)) => {
+                self.aumid = aumid;
+                self.explicit = true;
+            }
+            Ok(None) if self.explicit => {
+                self.aumid = process_aumid(self.pid).unwrap_or_default();
+                self.explicit = false;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Remembers who owns which window, so listing them is cheap.
@@ -138,12 +158,32 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
     }
 }
 
-fn window_aumid(h: HWND) -> Option<String> {
+/// Some apps draw their own caption and leave the native title empty. Keep
+/// real app windows without admitting anonymous popups and helper surfaces.
+fn untitled_app_window(h: HWND) -> bool {
     unsafe {
-        let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
-        let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
-        let t = v.to_string();
-        (!t.is_empty()).then_some(t)
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
+            return false;
+        }
+        if !ex.contains(WS_EX_APPWINDOW) && !style.contains(WS_CAPTION | WS_SYSMENU) {
+            return false;
+        }
+        let mut r = RECT::default();
+        IsIconic(h).as_bool() || GetClientRect(h, &mut r).is_ok() && r.right > r.left && r.bottom > r.top
+    }
+}
+
+fn window_aumid(h: HWND) -> Result<Option<String>> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(h)?;
+        let v = s.GetValue(&PKEY_AppUserModel_ID)?;
+        if v.Anonymous.Anonymous.vt == VT_EMPTY {
+            return Ok(None);
+        }
+        let t = BSTR::try_from(&v)?.to_string();
+        Ok((!t.is_empty()).then_some(t))
     }
 }
 /// What a window of the browser `app` says about its profile: it tells the taskbar how to start its like again.
@@ -177,7 +217,8 @@ fn owner_of(h: HWND) -> Owner {
         if class(h) == "ApplicationFrameWindow" {
             pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        let explicit = window_aumid(h).ok().flatten();
+        Owner { explicit: explicit.is_some(), aumid: explicit.or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
 }
 
@@ -201,19 +242,32 @@ impl Lister {
         }
         away
     }
+    /// Which virtual desktop the window belongs to, as Windows writes the id down in the registry.
+    pub fn desktop_of(&self, h: isize) -> Option<String> {
+        let d = self.desktops.get_or_init(|| unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() }).as_ref()?;
+        let g = unsafe { d.GetWindowDesktopId(hwnd(h)).ok()? };
+        (g != GUID::zeroed()).then(|| crate::desks::format_guid(&g))
+    }
     /// Front to back, with those that are to be left out and why. `all_desktops`: also the windows on other virtual desktops.
     pub fn list(&self, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
+        self.list_from(all(), all_desktops)
+    }
+    fn list_from(&self, windows: impl IntoIterator<Item = HWND>, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
         let mut owners = self.owners.borrow_mut();
         self.away.borrow_mut().retain(|h| elsewhere(*h));
-        let out: Vec<(Win, Option<Aside>)> = all()
+        let out: Vec<(Win, Option<Aside>)> = windows
             .into_iter()
             .filter_map(|h| Some((h, on_taskbar(h, || all_desktops && self.away(h))?)))
             .filter_map(|(h, aside)| {
                 let t = title(id(h));
-                if t.is_empty() {
+                let untitled = t.trim().is_empty();
+                if untitled && !untitled_app_window(h) {
                     return None;
                 }
-                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                let o = owners.entry(id(h)).and_modify(|o| o.refresh(h)).or_insert_with(|| owner_of(h)).clone();
+                if untitled && (o.pid == 0 || o.exe.is_empty() && o.aumid.is_empty()) {
+                    return None;
+                }
                 let monitor = monitor_of(id(h));
                 Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
             })
@@ -302,24 +356,130 @@ pub fn minimized(h: isize) -> bool {
 pub fn is_consent(h: isize) -> bool {
     minimized(h) && class(hwnd(h)) == "Credential Dialog Xaml Host"
 }
-pub fn activate(h: isize) {
+fn restore(w: HWND) {
     unsafe {
-        let w = hwnd(h);
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
         // which brings them back as well. The question of Windows about an administrator takes neither, only the
         // command of its own menu.
         if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
             let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
-            crate::util::foreground(w);
             SwitchToThisWindow(w, true);
         }
     }
-    front(h);
 }
-/// Give it the keyboard, whatever state it is in.
-pub fn front(h: isize) {
-    // Bring its open dialog, if there is one.
-    crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+
+/// A hidden popup can still be the last one used. A separate taskbar window has its own button.
+fn activation_target(w: HWND) -> HWND {
+    unsafe {
+        let modal = !IsWindowEnabled(w).as_bool();
+        let popup = GetLastActivePopup(w);
+        if popup != w && usable_popup(popup, modal) {
+            return popup;
+        }
+        if modal {
+            return GetWindow(w, GW_ENABLEDPOPUP).ok().filter(|p| usable_popup(*p, true)).unwrap_or(w);
+        }
+        w
+    }
+}
+fn usable_popup(popup: HWND, modal: bool) -> bool {
+    unsafe {
+        if !IsWindowVisible(popup).as_bool() || !IsWindowEnabled(popup).as_bool() || cloaked(popup) {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(popup, GWL_EXSTYLE) as u32);
+        let separate = ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_APPWINDOW) || IsIconic(popup).as_bool();
+        !ex.contains(WS_EX_NOACTIVATE) && !click_through(ex) && (modal || !separate)
+    }
+}
+
+/// A foreground change across input queues completes on the other thread. Check the result
+/// without making the bar wait for that thread or attaching the two input queues.
+pub struct Activation {
+    window: isize,
+    process: u32,
+    previous: isize,
+    input: Option<u32>,
+}
+
+pub fn activate(h: isize) -> Option<Activation> {
+    switch_to(h, true)
+}
+
+/// A window being moved already has a placement on the way, including its maximised state.
+pub fn front(h: isize) -> Option<Activation> {
+    switch_to(h, false)
+}
+
+fn switch_to(h: isize, bring_back: bool) -> Option<Activation> {
+    let w = hwnd(h);
+    let process = pid(w);
+    if process == 0 || !unsafe { IsWindowVisible(w) }.as_bool() {
+        return None;
+    }
+    let previous = foreground();
+    if bring_back {
+        restore(w);
+    }
+    let target = activation_target(w);
+    if bring_back && target != w {
+        restore(target);
+    }
+    crate::util::foreground(target);
+    Some(Activation { window: h, process, previous, input: crate::util::last_input() })
+}
+
+impl Activation {
+    pub fn check(mut self) -> Option<Self> {
+        let w = hwnd(self.window);
+        if pid(w) != self.process || !unsafe { IsWindowVisible(w) }.as_bool() {
+            return None;
+        }
+        let target = activation_target(w);
+        let front = unsafe { GetForegroundWindow() };
+        if front == target && !unsafe { IsIconic(front) }.as_bool() {
+            raise_if_covered(w, front);
+        } else if self.may_retry(id(front), crate::util::last_input()) && !front_is_locked() {
+            // SwitchToThisWindow can activate a window in its own queue while leaving
+            // the old queue in front. Request the foreground again if nothing intervened.
+            if unsafe { IsIconic(target) }.as_bool() {
+                unsafe { SwitchToThisWindow(target, true) };
+            } else {
+                crate::util::foreground(target);
+            }
+            // The next check can only repair Z order.
+            self.input = None;
+            return Some(self);
+        }
+        None
+    }
+
+    fn may_retry(&self, front: isize, input: Option<u32>) -> bool {
+        self.input.is_some() && self.input == input && (front == 0 || front == self.previous || front == self.window)
+    }
+}
+
+/// The keyboard can be with the selected app while its window is still behind another one.
+/// Only repair the ordinary Z order. Leave topmost windows and the app's own dialogs alone.
+fn raise_if_covered(w: HWND, front: HWND) {
+    unsafe {
+        let root = GetAncestor(w, GA_ROOTOWNER);
+        let higher = |h: &HWND| GetWindow(*h, GW_HWNDPREV).ok();
+        for other in std::iter::successors(higher(&w), higher).take(1000) {
+            if WINDOW_EX_STYLE(GetWindowLongW(other, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
+                break;
+            }
+            if IsWindowVisible(other).as_bool() && !IsIconic(other).as_bool() && GetAncestor(other, GA_ROOTOWNER) != root && stays(id(other)) {
+                if GetForegroundWindow() != front {
+                    return;
+                }
+                // A window can add SWP_NOZORDER while handling WM_WINDOWPOSCHANGING.
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
+                let _ = SetWindowPos(w, Some(HWND_TOP), 0, 0, 0, 0, flags);
+                break;
+            }
+        }
+    }
 }
 
 /// Move what is maximised to the room there is now, for each screen: its number, the old room and the new one. Windows does that by
@@ -562,6 +722,18 @@ pub fn elevated(pid: u32) -> bool {
         !ok || e.TokenIsElevated != 0
     }
 }
+/// Whether we have the rights of an administrator while the desktop has only the ordinary ones. Where Windows does not
+/// ask for them (UAC is off), both have the same.
+pub fn raised() -> bool {
+    use windows::Win32::Security::*;
+    unsafe {
+        let (mut t, mut kind, mut n) = (HANDLE::default(), TOKEN_ELEVATION_TYPE::default(), 0);
+        let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok()
+            && GetTokenInformation(t, TokenElevationType, Some(&mut kind as *mut _ as _), size_of::<TOKEN_ELEVATION_TYPE>() as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok && kind == TokenElevationTypeFull
+    }
+}
 
 /// `exclusive`: Windows says that this window has the screen to itself. Asked only when the frame says otherwise.
 fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT, exclusive: impl FnOnce() -> bool) -> bool {
@@ -593,11 +765,37 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     !framed || exclusive()
 }
 
+/// A window can have the size of the screen and show nothing there. `alpha` is how solid it is as a whole and `cut` the part of it that
+/// is there, if it has either.
+fn unseen(alpha: Option<u8>, cut: Option<RECT>, r: RECT, q: RECT) -> bool {
+    alpha == Some(0) || cut.is_some_and(|c| !covers(RECT { left: r.left + c.left, top: r.top + c.top, right: r.left + c.right, bottom: r.top + c.bottom }, q))
+}
+/// What is left of a window that is cut to a shape, counted from its own corner.
+fn cut(w: HWND) -> Option<RECT> {
+    let mut c = RECT::default();
+    (unsafe { GetWindowRgnBox(w, &mut c) } != RGN_ERROR).then_some(c)
+}
+
 /// Windows behind the desktop. There are none, until Win+D raises it over a game that does not let itself be minimised.
 pub fn behind_desktop() -> Vec<isize> {
     let below = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT).ok() };
     let desktop = Some(unsafe { GetShellWindow() }).filter(|h| !h.is_invalid());
     std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
+}
+
+/// Is the desktop itself what one sees on that screen? It can be in front without being above the full-screen windows in the order.
+pub fn desktop_shown(q: Rect) -> bool {
+    let desktop = |w: HWND| matches!(class(w).as_str(), "Progman" | "WorkerW");
+    unsafe {
+        if !desktop(GetForegroundWindow()) {
+            return false;
+        }
+        // One point may be under a widget or a small window that stayed.
+        [(0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].into_iter().any(|(x, y)| {
+            let at = POINT { x: (q.x + q.w * x) as i32, y: (q.y + q.h * y) as i32 };
+            desktop(GetAncestor(WindowFromPoint(at), GA_ROOT))
+        })
+    }
 }
 
 /// The monitor a window covers completely, taskbar area included.
@@ -625,7 +823,8 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        let full = is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running());
+        (full && !unseen(crate::taskbar::alpha(w), cut(w), r, i.rcMonitor)).then_some(m.0 as isize)
     }
 }
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
@@ -742,13 +941,20 @@ pub fn shell_overlay(h: isize) -> bool {
     }
 }
 
+/// Whether Windows would show notifications now, or why not. It asks the taskbar, which is our tray, and that asks Explorer.
+/// While Explorer is busy, the bar must not stand still with it.
+fn notification_state() -> QUERY_USER_NOTIFICATION_STATE {
+    static STATE: OnceLock<Question<QUERY_USER_NOTIFICATION_STATE>> = OnceLock::new();
+    let ask = || unsafe { SHQueryUserNotificationState() }.unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
+    STATE.get_or_init(|| Question::new("notification state", QUNS_ACCEPTS_NOTIFICATIONS, Duration::from_secs(5), ask)).ask(Duration::from_millis(50))
+}
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
-    unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
+    notification_state() == QUNS_RUNNING_D3D_FULL_SCREEN
 }
 /// Did somebody tell Windows that this is a presentation?
 pub fn presenting() -> bool {
-    unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_PRESENTATION_MODE) }
+    notification_state() == QUNS_PRESENTATION_MODE
 }
 /// Says whether Windows is in Xbox mode, the full screen experience for games: now, and whenever that changes.
 /// Says nothing on a Windows that does not have it.
@@ -897,6 +1103,11 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
+/// Top-level window that could appear on the taskbar, shown without a shell-hook event.
+fn shown_app_window(h: HWND) -> bool {
+    h == unsafe { GetAncestor(h, GA_ROOT) } && on_taskbar(h, || false).is_some()
+}
+
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
@@ -923,6 +1134,7 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    _ if shown_app_window(h) => return tell(Change::List),
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -1034,6 +1246,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pending_switch_does_not_follow_a_new_choice() {
+        let switch = Activation { window: 2, process: 1, previous: 1, input: Some(42) };
+        assert!(switch.may_retry(1, Some(42)), "still with the previous window");
+        assert!(switch.may_retry(0, Some(42)), "between input queues");
+        assert!(switch.may_retry(2, Some(42)), "still minimised");
+        assert!(!switch.may_retry(3, Some(42)), "another app took focus");
+        assert!(!switch.may_retry(1, Some(43)), "the user clicked back");
+        assert!(!switch.may_retry(0, None), "cannot check for later input");
+        assert!(activate(0).is_none());
+    }
+
+    #[test]
+    fn only_an_open_dialog_can_take_its_owners_place() {
+        unsafe {
+            let make = |ex, owner| CreateWindowExW(ex, w!("STATIC"), w!("dialog"), WS_POPUP, -9000, -9000, 10, 10, owner, None, None, None).unwrap();
+            let owner = make(WS_EX_NOACTIVATE, None);
+            let popup = make(WINDOW_EX_STYLE(0), Some(owner));
+            assert!(!usable_popup(popup, false), "hidden since it was used");
+            let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
+            assert!(usable_popup(popup, false));
+            for style in [WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_TRANSPARENT | WS_EX_LAYERED] {
+                SetWindowLongW(popup, GWL_EXSTYLE, style.0 as i32);
+                assert!(!usable_popup(popup, false));
+            }
+            SetWindowLongW(popup, GWL_EXSTYLE, WS_EX_TOOLWINDOW.0 as i32);
+            assert!(usable_popup(popup, true), "a modal tool must remain reachable");
+            SetWindowLongW(popup, GWL_STYLE, (WS_POPUP | WS_VISIBLE | WS_DISABLED).0 as i32);
+            assert!(!usable_popup(popup, true));
+            DestroyWindow(owner).unwrap();
+            assert!(!usable_popup(popup, false));
+        }
+    }
+
+    #[test]
+    fn a_covered_window_can_be_raised_without_activating_or_pinning_it() {
+        unsafe {
+            let make = || CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_APPWINDOW, w!("STATIC"), w!("switch"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let (target, previous) = (make(), make());
+            SetWindowPos(previous, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            assert!(above(id(previous), id(target)));
+            raise_if_covered(target, GetForegroundWindow());
+            assert!(above(id(target), id(previous)));
+            for w in [target, previous] {
+                assert_eq!(GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0);
+                assert_ne!(GetForegroundWindow(), w);
+                DestroyWindow(w).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.
         assert!(banner_wide(693, 168) && !banner_wide(630, 168) && !banner_wide(1, 168));
@@ -1062,6 +1325,40 @@ mod tests {
         }
     }
     #[test]
+    fn an_untitled_main_window_stays_on_the_bar() {
+        unsafe {
+            let make = |ex, style, size| {
+                let h = CreateWindowExW(ex, w!("STATIC"), None, style, -9000, -9000, size, size, None, None, None, None).unwrap();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                h
+            };
+            let main = make(WS_EX_WINDOWEDGE, WS_OVERLAPPEDWINDOW, 400);
+            let explicit = make(WS_EX_APPWINDOW, WS_POPUP, 100);
+            let popup = make(WINDOW_EX_STYLE(0), WS_POPUP, 100);
+            let empty = make(WS_EX_APPWINDOW, WS_POPUP, 0);
+            let tool = make(WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, 400);
+            let overlay = make(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, 400);
+            let lister = Lister::default();
+            let listed = |h| lister.list_from([h], false).into_iter().next().map(|(w, _)| w.title);
+            assert_eq!(listed(main).as_deref(), Some(""));
+            assert_eq!(listed(explicit).as_deref(), Some(""));
+            for h in [popup, empty, tool, overlay] {
+                assert_eq!(listed(h), None);
+            }
+            SetWindowTextW(main, w!("Document")).unwrap();
+            assert_eq!(listed(main).as_deref(), Some("Document"));
+            SetWindowTextW(main, w!("")).unwrap();
+            let _ = ShowWindow(main, SW_SHOWMINNOACTIVE);
+            assert!(IsIconic(main).as_bool());
+            assert_eq!(listed(main).as_deref(), Some(""));
+            let _ = ShowWindow(main, SW_HIDE);
+            assert_eq!(listed(main), None);
+            for h in [main, explicit, popup, empty, tool, overlay] {
+                DestroyWindow(h).unwrap();
+            }
+        }
+    }
+    #[test]
     fn a_window_left_out_says_why() {
         unsafe {
             let window = |ex| CreateWindowExW(ex, w!("STATIC"), w!("aside"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
@@ -1081,6 +1378,53 @@ mod tests {
             for w in [plain, glass, tool] {
                 DestroyWindow(w).unwrap();
             }
+        }
+    }
+    #[test]
+    fn a_window_can_name_itself_after_its_first_listing() {
+        use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        use windows::Win32::System::Variant::VT_LPWSTR;
+
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap();
+            struct Apartment;
+            impl Drop for Apartment {
+                fn drop(&mut self) {
+                    unsafe { CoUninitialize() }
+                }
+            }
+            let _apartment = Apartment;
+            struct Window(HWND);
+            impl Drop for Window {
+                fn drop(&mut self) {
+                    unsafe {
+                        let store: Result<IPropertyStore> = SHGetPropertyStoreForWindow(self.0);
+                        if let Ok(store) = store {
+                            let _ = store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::default());
+                        }
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+            let w = Window(CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_APPWINDOW, w!("STATIC"), w!("late name"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap());
+            let list = Lister::default();
+            let window = || list.list(false).into_iter().find(|(win, _)| win.hwnd == id(w.0)).unwrap().0;
+            let initial = window();
+            let s: IPropertyStore = SHGetPropertyStoreForWindow(w.0).unwrap();
+            for aumid in ["Smooth.Tests.FirstProfile", "Smooth.Tests.SecondProfile"] {
+                let mut value = PROPVARIANT::default();
+                // System.AppUserModel.ID is a VT_LPWSTR property. PROPVARIANT frees this copy.
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.Anonymous.pwszVal = SHStrDupW(&HSTRING::from(aumid)).unwrap();
+                inner.vt = VT_LPWSTR;
+                s.SetValue(&PKEY_AppUserModel_ID, &value).unwrap();
+                let named = window();
+                assert_eq!(named.aumid, aumid);
+                assert_eq!((named.pid, &named.exe), (initial.pid, &initial.exe));
+            }
+            s.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::default()).unwrap();
+            assert_eq!(window().aumid, initial.aumid);
         }
     }
     #[test]
@@ -1110,6 +1454,19 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+    }
+    #[test]
+    fn a_window_that_shows_nothing_covers_nothing() {
+        let screen = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
+        let over = RECT { left: 1912, top: -8, right: 3848, bottom: 1088 };
+        let whole = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(!unseen(None, None, screen, screen) && !unseen(Some(255), None, screen, screen));
+        assert!(!unseen(Some(1), None, screen, screen), "on its way in");
+        assert!(unseen(Some(0), None, screen, screen));
+        assert!(!unseen(None, Some(whole), screen, screen));
+        assert!(unseen(None, Some(RECT::default()), screen, screen));
+        assert!(unseen(None, Some(RECT { left: 700, top: 300, right: 1200, bottom: 680 }), screen, screen), "only a small part of it is there");
+        assert!(!unseen(None, Some(RECT { left: 8, top: 8, right: 1928, bottom: 1088 }), over, screen), "cut along the edges of the screen");
     }
     #[test]
     fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {
@@ -1178,5 +1535,21 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn shown_app_window_matches_only_visible_top_level_taskbar_windows() {
+        unsafe {
+            let top = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!("app"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let hidden = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!("hidden"), WS_POPUP, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let tool = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!("tool"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let child = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("child"), WS_CHILD | WS_VISIBLE, 0, 0, 5, 5, Some(top), None, None, None).unwrap();
+            assert!(shown_app_window(top));
+            assert!(!shown_app_window(hidden));
+            assert!(!shown_app_window(tool));
+            assert!(!shown_app_window(child));
+            for w in [child, tool, hidden, top] {
+                let _ = DestroyWindow(w);
+            }
+        }
     }
 }

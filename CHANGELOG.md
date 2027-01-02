@@ -3,6 +3,37 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Velour: what they will notice, in plain words.
 
+## 0.7.4
+
+### New
+
+- **Virtual desktops panel**: *Settings �?Islands �?Virtual desktops* offers **Icon only** as the new default, with **Dots**
+  and **Numbers** still available. The icon opens a panel of desktop cards with each desktop's real wallpaper, name and
+  open apps, plus *New desktop*, *Task View* and *Close current desktop*; the wheel still changes desktops directly.
+- **Fused islands**: *Settings �?Bar �?Layout �?Fuse islands in each row* shares one glass capsule around the islands
+  of each side of the bar instead of giving every island its own glass. Order, drag and drop, upright bars, hover lift,
+  shadows and the whole-strip backing keep working as before.
+- **New Home board**: the Home panel is a 4 × 3 bento board with music, calendar, to-do, notifications, stash, focus and
+  weather in fixed tiles, a live status capsule for permissions in use and running agents, and the older single-column
+  panel on small screens or when sections are switched off.
+- **Finishing touches**: pictures from cameras respect their EXIF orientation, Bluetooth pens and dials are recognised
+  as their own kinds of devices, the Start account row shows the account picture, and weather uses drawn sky icons.
+
+### Fixed
+
+- **Fixes from Smooth 0.7.2**: Start opens over a game and no longer double-toggles when another program replays the
+  Windows key; programs started from Velour run without administrator rights when Velour has them and see environment
+  variables changed since startup; the calculator keeps small differences between large numbers and no longer mistakes
+  date-like subtraction for a date; timers and appointments understand more time expressions in German, Croatian,
+  Spanish, Catalan, Portuguese, Arabic, Thai, Bengali, Hindi and Chinese; Search updates live while Chinese, Japanese or
+  Korean text is being composed with an input method.
+- **Windows, the bar and the desktop**: the chosen window or Alt+Tab choice is brought to the front reliably; clicking an
+  app cycles through all of its windows; *End task* ends only the program of the clicked icon; untitled windows, late
+  windows and apps that name themselves later are found along with their icons; the bar stays on the desktop over a
+  full-screen window behind it and returns to its place after the PC is locked; maximised windows with their own title
+  bar keep their distance from the bar with no gap at the screen edge; an idle bar rests on Windows 10 too; startup
+  waits for graphics and recovers after a graphics reset; Velour no longer stalls while Explorer is busy.
+
 ## 0.7.3
 
 ### New

@@ -38,8 +38,8 @@ const PREVIEW_DRAWER: f32 = 174.0;
 const NOTICE_H: f32 = 26.0;
 const NOTICE_GAP: f32 = 6.0;
 
-fn query(st: &State) -> &str {
-    st.draft(Field::Search).trim()
+fn query(st: &State) -> String {
+    st.query(Field::Search).trim().to_string()
 }
 
 /// Which mode a sign in front picks; `Normal` has none.
@@ -53,7 +53,8 @@ pub enum Mode {
 }
 
 pub fn mode(st: &State) -> Mode {
-    let q = st.draft(Field::Search).trim();
+    let q = st.query(Field::Search);
+    let q = q.trim();
     let bare = |a: &str, b: &str| q == a || q == b;
     // A sign on its own already picks the mode: the user has chosen the tool and is about to say what to do with it.
     if bare("=", "＝") || smooth_core::search::calculator(q).is_some_and(|e| smooth_core::calc::eval(e, smooth_platform::util::decimal_comma(), smooth_platform::util::thousand_points()).is_some()) {
@@ -185,6 +186,20 @@ pub(crate) fn tint_color(c: &Palette, t: Tint) -> Color {
     }
 }
 
+/// The tones for Search and Start: with Monet they stay in the neighbourhood of the wallpaper's main hue.
+pub(crate) fn near_color(c: &Palette, t: Tint) -> Color {
+    match t {
+        Tint::Accent => c.accent,
+        Tint::Neutral => c.dim,
+        Tint::Warm => c.near(0),
+        Tint::Lime => c.near(1),
+        Tint::Mint => c.near(2),
+        Tint::Cool => c.near(3),
+        Tint::Violet => c.near(4),
+        Tint::Pink => c.near(5),
+    }
+}
+
 pub(crate) fn soft(c: &Palette, col: Color, k: f32) -> Color {
     col.alpha(if c.dark { k } else { k * 0.78 })
 }
@@ -255,12 +270,12 @@ fn history(ui: &mut Ui, mut a: Rect) {
         let ic = rect(r.x + 8.0, r.cy() - 11.0, 22.0, 22.0);
         match &item.icon {
             IconRef::Glyph(gl) => {
-                let col = tint_color(&c, item.tint);
+                let col = near_color(&c, item.tint);
                 ui.p.fill(ic, 6.5, soft(&c, col, 0.18));
                 ui.p.icon(*gl, ic, 11.5, col);
             }
             IconRef::Site(u) => {
-                let col = tint_color(&c, item.tint);
+                let col = near_color(&c, item.tint);
                 ui.p.fill(ic, 6.5, soft(&c, col, 0.18));
                 match st.icon(&crate::icons::favicon_key(u)) {
                     Some(b) => ui.p.image_fit(&b, ic.center(18.0, 18.0), 1.0),
@@ -303,7 +318,7 @@ fn search_field(ui: &mut Ui, r: Rect) {
         Mode::Normal => ('\0', "", Tint::Accent),
     };
     if mode(st) != Mode::Normal {
-        let col = tint_color(&c, tint);
+        let col = near_color(&c, tint);
         let w = 9.0 + 13.0 + 5.0 + ui.p.measure(label, 11.0, 600) + 9.0;
         let pill = inner.cut_right(w).center(w, 24.0);
         ui.p.fill(pill, 12.0, soft(&c, col, 0.17));
@@ -313,7 +328,7 @@ fn search_field(ui: &mut Ui, r: Rect) {
         ui.text(label, p, 11.0, 600, col);
         inner.cut_right(6.0);
     }
-    if !st.draft(Field::Search).is_empty() {
+    if !st.query(Field::Search).is_empty() {
         let b = inner.cut_right(28.0).center(24.0, 24.0);
         ui.p.fill(b, 12.0, c.track);
         ui.p.icon(g::CLOSE, b, 9.5, c.dim);
@@ -326,7 +341,8 @@ fn search_field(ui: &mut Ui, r: Rect) {
 
 /// One tile of the trigger page: a thing search can do, in its colour.
 pub struct Feature {
-    pub glyph: char,
+    /// The two-tone sign on its tile, drawn from the Fluent icon of its glyph.
+    pub art: Art,
     pub tint: Tint,
     /// English key of its name.
     pub name: &'static str,
@@ -351,15 +367,15 @@ impl Feature {
 /// straight to the panel or action they stand for. Only a name, a sign and the keys that lead there: no blurbs.
 pub fn features() -> Vec<Feature> {
     vec![
-        Feature { glyph: g::FILE, tint: Tint::Cool, name: "Files", keys: &["+"], act: Act::SearchExample("+".into()) },
-        Feature { glyph: g::GLOBE, tint: Tint::Pink, name: "Web", keys: &[":"], act: Act::SearchExample(":".into()) },
-        Feature { glyph: g::CODE, tint: Tint::Warm, name: "PowerShell", keys: &[">"], act: Act::SearchExample(">".into()) },
-        Feature { glyph: g::CALC, tint: Tint::Warm, name: "Calculator", keys: &["="], act: Act::SearchExample("=".into()) },
-        Feature { glyph: g::TODO, tint: Tint::Mint, name: "To do", keys: &[], act: Act::OpenHome(Tab::Todo) },
-        Feature { glyph: g::STASH, tint: Tint::Pink, name: "Clipboard", keys: &["Win+V"], act: Act::Open(What::Clips) },
-        Feature { glyph: g::BELL, tint: Tint::Violet, name: "Notifications", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
-        Feature { glyph: g::WIFI[4], tint: Tint::Cool, name: "Quick settings", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
-        Feature { glyph: g::SETTINGS, tint: Tint::Neutral, name: "Settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
+        Feature { art: Art::File, tint: Tint::Cool, name: "Files", keys: &["+"], act: Act::SearchExample("+".into()) },
+        Feature { art: Art::Globe, tint: Tint::Pink, name: "Web", keys: &[":"], act: Act::SearchExample(":".into()) },
+        Feature { art: Art::Code, tint: Tint::Warm, name: "PowerShell", keys: &[">"], act: Act::SearchExample(">".into()) },
+        Feature { art: Art::Calculator, tint: Tint::Warm, name: "Calculator", keys: &["="], act: Act::SearchExample("=".into()) },
+        Feature { art: Art::TaskList, tint: Tint::Mint, name: "To do", keys: &[], act: Act::OpenHome(Tab::Todo) },
+        Feature { art: Art::ClipboardList, tint: Tint::Pink, name: "Clipboard", keys: &["Win+V"], act: Act::Open(What::Clips) },
+        Feature { art: Art::Ringer, tint: Tint::Violet, name: "Notifications", keys: &["Win+N"], act: Act::OpenHome(Tab::Notes) },
+        Feature { art: Art::Wifi, tint: Tint::Cool, name: "Quick settings", keys: &["Win+A"], act: Act::Open(What::Quick(Quick::Main)) },
+        Feature { art: Art::Settings, tint: Tint::Neutral, name: "Settings", keys: &[], act: Act::Open(What::Settings(Page::General)) },
     ]
 }
 
@@ -374,7 +390,7 @@ fn tiles(ui: &mut Ui, a: Rect) {
     let cell = (a.w - (TILE_COLS as f32 - 1.0) * TILE_GAP) / TILE_COLS as f32;
     for (i, f) in list.iter().enumerate() {
         let r = rect(a.x + (i % TILE_COLS) as f32 * (cell + TILE_GAP), a.y + (i / TILE_COLS) as f32 * (TILE_H + TILE_GAP), cell, TILE_H);
-        let col = tint_color(&c, f.tint);
+        let col = near_color(&c, f.tint);
         let chosen = i == sel;
         ui.p.fill(r, 14.0, if chosen { c.raised } else { c.card });
         if chosen {
@@ -386,10 +402,11 @@ fn tiles(ui: &mut Ui, a: Rect) {
         }
         let name = tr(f.name);
         ui.spot(r, name, 14.0, f.act.clone());
-        // The sign wears the colour.
+        // The sign wears the colour: its Fluent icon drawn in two tones on a quiet tonal tile.
         let ic = rect(r.cx() - 18.0, r.y + 9.0, 36.0, 36.0);
-        ui.p.fill(ic, 10.5, soft(&c, col, 0.20));
-        ui.p.icon(f.glyph, ic, 17.0, col);
+        ui.p.fill(ic, 10.5, soft(&c, col, 0.16));
+        let second = col.mix(c.text, if c.dark { 0.58 } else { 0.45 });
+        draw_art(ui.p, ic.center(25.0, 25.0), f.art, col, second);
         ui.center(name, rect(r.x + 5.0, r.y + 49.0, r.w - 10.0, 17.0), 12.5, 600, c.text);
         // The keys that lead there, as quiet caps under the name.
         if !f.keys.is_empty() {
@@ -414,7 +431,7 @@ fn results(ui: &mut Ui, a: Rect) {
         // A bare sign has picked its mode and waits for the words that go after it; anything else simply found
         // nothing. The mode pill and the box already say which sign and what was typed: one short line is enough.
         let title = match mode(st) {
-            Mode::Files if smooth_core::search::file_only(st.draft(Field::Search)).is_some_and(|r| r.is_empty()) => tr("Type a file name"),
+            Mode::Files if smooth_core::search::file_only(&st.query(Field::Search)).is_some_and(|r| r.is_empty()) => tr("Type a file name"),
             Mode::Files => tr("No files found"),
             Mode::Web => tr("Type what to search for"),
             Mode::Shell => tr("Type a PowerShell command"),
@@ -518,12 +535,12 @@ pub(crate) fn primary(st: &State, h: &Hit) -> (Option<char>, String) {
 fn icon_tile(ui: &Ui, h: &Hit, r: Rect, radius: f32, glyph: f32, real: f32) {
     match &h.icon {
         IconRef::Glyph(gl) => {
-            let col = tint_color(&ui.c, h.tint);
+            let col = near_color(&ui.c, h.tint);
             ui.p.fill(r, radius, soft(&ui.c, col, 0.18));
             ui.p.icon(*gl, r, glyph, col);
         }
         IconRef::Site(u) => {
-            let col = tint_color(&ui.c, h.tint);
+            let col = near_color(&ui.c, h.tint);
             ui.p.fill(r, radius, soft(&ui.c, col, 0.18));
             match ui.st.icon(&crate::icons::favicon_key(u)) {
                 Some(b) => ui.p.image_fit(&b, r.center(real, real), 1.0),
@@ -537,7 +554,7 @@ fn icon_tile(ui: &Ui, h: &Hit, r: Rect, radius: f32, glyph: f32, real: f32) {
 /// A small pill with the kind of a row in it.
 pub(crate) fn chip(ui: &Ui, right: f32, cy: f32, kind: &str, tint: Tint) -> f32 {
     let c = ui.c;
-    let col = tint_color(&c, tint);
+    let col = near_color(&c, tint);
     let w = ui.p.measure(kind, 10.0, 600) + 14.0;
     let r = rect(right - w, cy - 9.5, w, 19.0);
     ui.p.fill(r, 9.5, soft(&c, col, 0.17));
@@ -560,7 +577,7 @@ fn switch(ui: &Ui, right: f32, cy: f32, on: bool) {
 /// A title with the letters that matched `q` lit in the colour of the kind. Accents need not be typed to light them.
 pub(crate) fn title_matched(ui: &mut Ui, title: &str, q: &str, tint: Tint, r: Rect, size: f32, weight: u16) {
     let c = ui.c;
-    let tint = tint_color(&c, tint);
+    let tint = near_color(&c, tint);
     let chars: Vec<char> = title.chars().collect();
     let low: Vec<char> = chars.iter().map(|&ch| smooth_core::search::fold(ch)).collect();
     let mut mark: Option<(usize, usize)> = None;
@@ -633,7 +650,7 @@ fn pill_widths(sh: &smooth_compose::painter::Shared, h: &Hit) -> Vec<f32> {
 /// in the colour of its row's kind; the one the arrows are on lights in the primary accent; a destructive one is red.
 pub(crate) fn draw_pills(ui: &mut Ui, actions: &[(char, &'static str, Act)], pills: &[f32], d: Rect, focused: Option<usize>, tint: Tint) {
     let c = ui.c;
-    let tone = tint_color(&c, tint);
+    let tone = near_color(&c, tint);
     let mut x = d.x;
     for (k, ((gl, l, act), w)) in actions.iter().zip(pills).enumerate() {
         let pr = rect(x, d.cy() - 13.0, *w, 26.0);
@@ -693,7 +710,7 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     let top = rect(q.x, q.y, q.w, ROW - 4.0);
     if selected {
         ui.p.fill(q, 12.0, c.raised);
-        ui.p.fill(rect(q.x + 1.0, top.cy() - 9.0, 3.0, 18.0), 1.5, tint_color(&c, h.tint));
+        ui.p.fill(rect(q.x + 1.0, top.cy() - 9.0, 3.0, 18.0), 1.5, near_color(&c, h.tint));
         ui.out.ring = Some((q, 12.0));
     }
     // How many of the row's actions fit in the drawer as pills, left to right.
@@ -721,9 +738,9 @@ fn row(ui: &mut Ui, h: &Hit, r: Rect, i: usize, selected: bool) {
     }
     let t = rect(text_x, top.y, (edge - 10.0 - text_x).max(20.0), top.h);
     if h.sub.is_empty() {
-        title_matched(ui, &h.title, query(ui.st), h.tint, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
+        title_matched(ui, &h.title, &query(ui.st), h.tint, rect(t.x, t.y + (t.h - 19.0) / 2.0, t.w, 19.0), 13.5, 600);
     } else {
-        title_matched(ui, &h.title, query(ui.st), h.tint, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
+        title_matched(ui, &h.title, &query(ui.st), h.tint, rect(t.x, t.y + 4.0, t.w, 19.0), 13.5, 600);
         let sr = rect(t.x, t.y + 22.0, t.w, 16.0);
         ui.p.clip(sr);
         ui.text(&h.sub, sr, 11.0, 400, c.dim);

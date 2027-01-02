@@ -17,6 +17,12 @@ const PAD: f32 = 14.0;
 const FIELD_H: f32 = 46.0;
 const ROW: f32 = 46.0;
 const DRAWER: f32 = 46.0;
+/// A picture's chosen row opens into a large preview with its actions below, like the Search results.
+const PREVIEW_H: f32 = 132.0;
+const PREVIEW_DRAWER: f32 = 172.0;
+/// Words and codes show a short preview of their content above the actions.
+const TEXT_PREVIEW_H: f32 = 54.0;
+const TEXT_DRAWER: f32 = 94.0;
 const FOOT: f32 = 22.0;
 const CHIPS_H: f32 = 26.0;
 const ROWS: usize = 6;
@@ -42,12 +48,23 @@ fn heads(st: &State) -> usize {
 fn chosen(st: &State) -> Option<&StashItem> {
     st.clips.get(st.selected).and_then(|id| st.stash.get(*id))
 }
+/// How much taller the chosen row grows: a picture gets a large preview, words and codes a content preview.
+fn drawer_h(i: &StashItem) -> f32 {
+    if i.face().is_some() {
+        PREVIEW_DRAWER
+    } else {
+        match &i.kind {
+            StashKind::Text(_) | StashKind::Code { .. } => TEXT_DRAWER,
+            _ => DRAWER,
+        }
+    }
+}
 fn body_height(st: &State) -> f32 {
-    st.clips.len() as f32 * ROW + heads(st) as f32 * HEAD + if chosen(st).is_some() { DRAWER } else { 0.0 }
+    st.clips.len() as f32 * ROW + heads(st) as f32 * HEAD + chosen(st).map_or(0.0, drawer_h)
 }
 /// The most of the list shown before it scrolls: six rows and the drawer of the chosen one, with room for the labels.
 fn body_most() -> f32 {
-    ROWS as f32 * ROW + DRAWER + 2.0 * HEAD
+    ROWS as f32 * ROW + PREVIEW_DRAWER + 2.0 * HEAD
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -65,8 +82,9 @@ pub fn draw(ui: &mut Ui) {
     search_field(ui, a.cut_top(FIELD_H));
     a.cut_top(10.0);
     if st.clips.is_empty() {
-        if !st.draft(Field::Clips).trim().is_empty() {
-            ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
+        let q = st.query(Field::Clips);
+        if !q.trim().is_empty() {
+            ui.empty(a, g::SEARCH, tr("Nothing found"), &q);
         } else if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y + 6.0, a.w, a.h - 44.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
@@ -110,7 +128,7 @@ fn search_field(ui: &mut Ui, r: Rect) {
     let mut inner = r.inset(15.0, 0.0);
     ui.p.icon(g::SEARCH, inner.cut_left(19.0).center(17.0, 17.0), 15.0, if on { c.accent } else { c.dim });
     inner.cut_left(9.0);
-    if !st.draft(Field::Clips).is_empty() {
+    if !st.query(Field::Clips).is_empty() {
         let b = inner.cut_right(28.0).center(24.0, 24.0);
         ui.p.fill(b, 12.0, c.track);
         ui.p.icon(g::CLOSE, b, 9.5, c.dim);
@@ -180,7 +198,7 @@ pub fn body(ui: &mut Ui) {
     let a = ui.p.area();
     let pins = pins(st);
     let selected = st.selected;
-    let query = st.draft(Field::Clips).trim().to_string();
+    let query = st.query(Field::Clips).trim().to_string();
     let mut y = a.y;
     for (n, id) in st.clips.iter().enumerate() {
         if pins > 0 && (n == 0 || n == pins) {
@@ -190,7 +208,7 @@ pub fn body(ui: &mut Ui) {
         }
         let Some(item) = st.stash.get(*id) else { continue };
         let on = n == selected;
-        let height = ROW + if on { DRAWER } else { 0.0 };
+        let height = ROW + if on { drawer_h(item) } else { 0.0 };
         row(ui, item, rect(a.x, y, a.w, height), on, &query);
         y += height;
     }
@@ -279,13 +297,48 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, selected: bool, query: &str) {
     }
     if selected {
         // The drawer sits under the words of the row, inside the same card — as on the Search panel.
-        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, DRAWER - 6.0);
-        if thumb {
-            let fr = rect(d.x, d.cy() - 17.0, 34.0, 34.0);
-            ui.p.fill(fr, 8.0, c.track);
-            ui.picture(&IconRef::File(format!("preview:{}", i.face().unwrap_or_default())), fr.inset(2.0, 2.0));
-            ui.p.stroke(fr, 8.0, 1.0, c.line);
-            d.cut_left(44.0);
+        let mut d = rect(q.x + 12.0, q.y + ROW - 2.0, q.w - 24.0, drawer_h(i) - 6.0);
+        if let Some(face) = i.face() {
+            // A picture grows into a large preview, with its actions in a row underneath (as in Search).
+            let area = rect(d.x, d.y, d.w, PREVIEW_H);
+            ui.p.fill(area, 12.0, c.track);
+            let big = format!("{}{}", crate::icons::BIG, face);
+            let shown = ui.st.icon(&big).or_else(|| ui.st.icon(&format!("preview:{face}")));
+            match shown {
+                Some(b) => ui.p.image_fit(&b, area.inset(3.0, 3.0), 1.0),
+                None => {
+                    ui.p.icon(g::PICTURE, area, 26.0, c.faint);
+                }
+            }
+            ui.p.stroke(area, 12.0, 1.0, c.line);
+            d.cut_top(PREVIEW_H + 8.0);
+        } else {
+            match &i.kind {
+                StashKind::Text(_) => {
+                    let area = rect(d.x, d.y, d.w, TEXT_PREVIEW_H);
+                    ui.p.fill(area, 10.0, c.track);
+                    if let Some(col) = i.color() {
+                        ui.p.fill(area, 10.0, col);
+                        ui.center(&i.line(), area, 15.0, 600, smooth_core::color::ink_on(col));
+                    } else {
+                        let raw = i.line();
+                        let content = if raw.trim().is_empty() { tr("Text").to_string() } else { raw };
+                        let inner = area.inset(10.0, 6.0);
+                        ui.p.clip(inner);
+                        ui.para(&content, inner, 11.5, c.dim);
+                        ui.p.unclip();
+                    }
+                    d.cut_top(TEXT_PREVIEW_H + 8.0);
+                }
+                StashKind::Code { code, from } => {
+                    let area = rect(d.x, d.y, d.w, TEXT_PREVIEW_H);
+                    ui.p.fill(area, 10.0, c.track);
+                    ui.center(&super::bar::spaced(code), rect(area.x, area.y + 6.0, area.w, 26.0), 20.0, 600, c.text);
+                    ui.center(&tr("Code from {}").replace("{}", from), rect(area.x, area.y + 31.0, area.w, 15.0), 10.5, 400, c.dim);
+                    d.cut_top(TEXT_PREVIEW_H + 8.0);
+                }
+                _ => {}
+            }
         }
         super::search::draw_pills(ui, &actions, &pills, d, None, tint);
     }
@@ -478,14 +531,20 @@ mod tests {
         // One item, chosen: a row and its inline drawer; more items make it taller, up to six rows and the drawer.
         fill(&mut st, vec![StashKind::Text("hello from the clipboard".into())]);
         let (_, one) = size(&st, ctx(1920.0, 1080.0));
-        assert_eq!(body_height(&st), ROW + DRAWER);
+        assert_eq!(body_height(&st), ROW + TEXT_DRAWER);
         assert!(one > h0 && one < 300.0);
+        // A chosen picture gets a real preview drawer, not a tiny square.
+        fill(&mut st, vec![StashKind::Image("a.png".into())]);
+        assert_eq!(body_height(&st), ROW + PREVIEW_DRAWER);
+        assert!(size(&st, ctx(1920.0, 1080.0)).1 < 400.0);
+        // Back to text for the taller list checks below.
+        fill(&mut st, vec![StashKind::Text("hello from the clipboard".into())]);
         fill(&mut st, (0..12).map(|i| if i == 0 { StashKind::Text(format!("https://example.com/{i}")) } else { StashKind::Text(format!("note number {i}")) }).collect());
         assert_eq!(st.clips.len(), 12);
         let (_, many) = size(&st, ctx(1920.0, 1080.0));
         // Twelve rows and a drawer are more than fits at once: the body scrolls and the panel stops growing at six rows.
         assert!(body_height(&st) > body_most());
-        assert!(many > one && many < 560.0, "{many}");
+        assert!(many > one && many < 700.0, "{many}");
         assert_eq!(size(&st, ctx(1920.0, 400.0)).1, 376.0, "never taller than the screen minus the margins");
     }
 

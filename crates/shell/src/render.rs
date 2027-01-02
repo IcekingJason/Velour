@@ -257,9 +257,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.pill.at_rest = AtRest::Nothing;
             return Some(vec![]);
         }
-        "home" | "player" => {
+        "home" | "player" | "home-idle" => {
             st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
             st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
+            if name == "home-idle" {
+                st.track = None;
+            }
             if name == "player" {
                 What::Player
             } else {
@@ -270,6 +273,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
+            What::Home
+        }
+        "notes-all" => What::Notes,
+        "todos-all" => What::Todos,
+        "agents-all" => {
+            // The panel behind the capsule: one permission in use and twelve sessions, most of them finished.
+            st.cfg.alerts.agents = Agents::All;
+            st.cfg.alerts.copilot = Agents::All;
+            st.cfg.alerts.opencode = Agents::All;
+            st.in_use = os::privacy::InUse { microphone: vec![r"C:\Apps\Meet.exe".into()], camera: vec![] };
+            st.sharing = false;
+            st.agents = Some(demo_agents());
+            What::Agents
+        }
+        "home-agents" => {
+            // Home with the capsule the panel is opened from: twelve OpenCode sessions behind one chip and its count.
+            st.cfg.alerts.agents = Agents::All;
+            st.cfg.alerts.opencode = Agents::All;
+            st.agents = Some(demo_agents());
             What::Home
         }
         "notes" | "notes-many" | "notes-open" => {
@@ -528,7 +550,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.stash = Default::default();
             }
             st.field = Some(Field::Clips);
-            st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+            let q = st.query(Field::Clips).into_owned();
+            st.clips = st.stash.find(&q, st.sort);
             st.selected = st.newest();
             st.peek = name.ends_with("large");
             if name.ends_with("picture") {
@@ -630,6 +653,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 _ => What::Background,
             }
+        }
+        "desktops" => {
+            // Three desktops with real wallpapers, the middle one current, and the apps each one holds.
+            use smooth_platform::desks::Desk;
+            let walls = [r"C:\Windows\Web\Wallpaper\ThemeA\img22.jpg", r"C:\Windows\Web\Wallpaper\Windows\img19.jpg", r"C:\Windows\Web\Wallpaper\ThemeC\img28.jpg"];
+            let base = os::wallpaper::shared();
+            let ids = ["1", "2", "3"];
+            st.desks.all = ids.iter().zip(["", "工作", "资料"]).zip(walls).map(|((id, name), wall)| Desk { id: id.to_string(), name: name.into(), wallpaper: wall.into() }).collect();
+            st.desks.shown = 1;
+            for (id, wall) in ids.iter().zip(walls) {
+                let p = os::wallpaper::card(wall, &base, crate::jobs::DESK_CARD.0, crate::jobs::DESK_CARD.1);
+                st.desk_walls.insert(id.to_string(), Bitmap::new(p.w, p.h, p.bgra));
+            }
+            if let Ok(p) = os::image::load(walls[1], 960) {
+                st.desktops.insert(1, Bitmap::new(p.w, p.h, p.bgra));
+            }
+            let group = |icons: &[&str], windows| DeskApps { icons: icons.iter().map(|s| s.to_string()).collect(), windows };
+            st.desk_apps = std::collections::HashMap::from([
+                ("1".into(), group(&["MSEdge", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Microsoft.Windows.Explorer"], 4)),
+                ("2".into(), group(&["MSEdge", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Microsoft.Paint_8wekyb3d8bbwe!App"], 5)),
+                ("3".into(), group(&["Microsoft.Windows.Explorer", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Microsoft.Paint_8wekyb3d8bbwe!App"], 2)),
+            ]);
+            What::Desktops
         }
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
@@ -1018,6 +1064,26 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
 }
 
+/// Twelve sessions as the status panel lists them: one asking, one at work, the rest done under OpenCode.
+fn demo_agents() -> Vec<Agent> {
+    let titles = ["Refactor the status capsule", "Write release notes", "Fix tray hover", "Add agent rows", "Tidy the dock spacing", "Check the calendar layout", "Trim the settings page"];
+    (0..12)
+        .map(|i| Agent {
+            id: format!("s{i}"),
+            title: format!("{} {}", titles[i % titles.len()], if i < titles.len() { String::new() } else { format!("#{}", i / titles.len() + 1) }).trim().to_string(),
+            project: "smooth launcher".into(),
+            run: "1".into(),
+            phase: match i {
+                0 => Phase::Approval,
+                1 => Phase::Working,
+                _ => Phase::Done,
+            },
+            by: if i == 1 { Maker::Copilot } else { Maker::OpenCode },
+            within: vec![],
+        })
+        .collect()
+}
+
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
@@ -1096,7 +1162,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
-    let owner = overlay::panel_owner_for(st, w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    let owner = match w {
+        What::Desktops => Island::Desktops,
+        _ => overlay::panel_owner_for(st, w).filter(|_| *w != What::Start).unwrap_or(Island::Apps),
+    };
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;
@@ -1149,9 +1218,20 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
-                for (i, r) in &all {
-                    let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                let shifted: Vec<(Island, Rect)> = all.iter().map(|(i, r)| (*i, r.offset(cut.0 + sunk.0, cut.1 + sunk.1))).collect();
+                let flat = |r: &Rect| edge.turn((r.w, r.h)).1 <= views::bar::PILL_H;
+                let fuse = st.cfg.bar.fuse_islands && !whole;
+                if fuse {
+                    // The islands of a row share one capsule, around all of them together.
+                    let members = shifted.iter().filter(|(_, r)| flat(r)).copied();
+                    for hull in layout::capsules(st, members).into_iter().flatten() {
+                        glass(p, st, hull, views::radius(st, &What::Island(Island::Pill), (hull.w, hull.h)));
+                    }
+                }
+                for (i, r) in &shifted {
+                    let (r, what) = (*r, What::Island(*i));
+                    let own = (!whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H) && !(fuse && flat(&r));
+                    if own {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);
@@ -1358,7 +1438,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.keyboard.layouts = vec![layout(1, "en", "US", "English"), layout(2, "pl", "PL", "Polish")];
     smooth_core::keyboard::label(&mut st.keyboard.layouts);
     st.keyboard.id = 1;
-    st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
+    st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string(), ..Default::default() }).collect();
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });

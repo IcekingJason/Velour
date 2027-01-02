@@ -42,6 +42,8 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+/// Pictures of the virtual desktops for their panel.
+pub static DESK_WALLS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -138,6 +140,8 @@ pub enum Msg {
     /// The desktop picture of every screen, the accent colour of the main one, Monet's colour and six-colour palette
     /// from it, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Option<smooth_core::color::Monet>, Vec<(isize, Pixels)>),
+    /// The real picture of each virtual desktop, by its id, with the turn of the question.
+    DeskWalls(Vec<(String, Pixels)>, u64),
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
@@ -1029,6 +1033,21 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 static LOOK: AtomicU64 = AtomicU64::new(0);
 /// The longer side of the small picture of a desktop.
 const SMALL: f32 = 480.0;
+/// The picture of one virtual desktop in its panel card (16:9, enough for twice the logical size of 170 × 96).
+pub const DESK_CARD: (u32, u32) = (340, 192);
+
+/// Loads the real picture of every virtual desktop for the desktops panel. A desktop that has no picture of its own
+/// shows the one Windows currently uses; nothing here is a colour fill.
+pub fn desk_walls(link: &Link, desks: Vec<(String, String)>, turn: u64) {
+    let link = link.clone();
+    thread("desk-walls", move || {
+        let base = os::wallpaper::shared();
+        let list = desks.into_iter().map(|(id, path)| (id, os::wallpaper::card(&path, &base, DESK_CARD.0, DESK_CARD.1))).collect();
+        if DESK_WALLS.counts(turn) {
+            link.send(Msg::DeskWalls(list, turn));
+        }
+    });
+}
 /// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too.
 pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool) {
     let link = link.clone();

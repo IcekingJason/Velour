@@ -9,11 +9,19 @@ use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
+/// How far the capsule shared by a row reaches past its first and last island, in units of the interface. Only a
+/// row of two or more islands adds it; a lone island keeps the shape of its own glass. Together with the islands'
+/// own padding this gives a fused row the same room at its ends as inside a row of icons.
+pub const FUSE_PAD: f32 = 4.0;
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
+/// How far the windows stay from the bar. One that is right at the edge of the screen touches them too.
+fn air(st: &State) -> f32 {
+    st.cfg.bar.distance.min(4.0)
+}
 /// How deep the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::PILL_H + 4.0
+    st.cfg.bar.distance + bar::PILL_H + air(st)
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -23,13 +31,93 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
 }
 /// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
 pub fn sink(st: &State) -> f32 {
-    ((st.cfg.bar.distance - 4.0) / 2.0).round()
+    ((st.cfg.bar.distance - air(st)) / 2.0).round()
 }
 
 /// Whether the islands go from right to left, as the taskbar of Windows does in such a language. An upright bar stays on the
 /// side where the user has put it.
 pub fn mirrored(st: &State) -> bool {
     st.rtl && !st.cfg.bar.edge.upright()
+}
+
+/// One capsule per row when islands in the same row are fused: the smallest rectangle around the islands of that row,
+/// and where there are two or more, [`FUSE_PAD`] further along the bar at both ends. Rows without any have none.
+/// Ordered like `Bar::ZONES`.
+pub fn capsules(st: &State, places: impl IntoIterator<Item = (Island, Rect)>) -> [Option<Rect>; 3] {
+    let mut out: [Option<Rect>; 3] = [None; 3];
+    let mut count = [0u8; 3];
+    for (i, r) in places {
+        let Some(z) = st.cfg.bar.zone(i) else { continue };
+        let k = Bar::ZONES.iter().position(|q| *q == z).unwrap_or(1);
+        out[k] = Some(out[k].map_or(r, |a| smooth_core::layout::hull(a, r)));
+        count[k] += 1;
+    }
+    for (k, r) in out.iter_mut().enumerate() {
+        let Some(r) = r.as_mut().filter(|_| count[k] >= 2) else { continue };
+        *r = match st.cfg.bar.edge {
+            Edge::Left | Edge::Right => rect(r.x, r.y - FUSE_PAD, r.w, r.h + 2.0 * FUSE_PAD),
+            Edge::Bottom | Edge::Top => rect(r.x - FUSE_PAD, r.y, r.w + 2.0 * FUSE_PAD, r.h),
+        };
+    }
+    out
+}
+
+/// Places the islands of the three rows when islands in the same row share a capsule. Members of one row sit next
+/// to each other without the old gap between capsules (their own padding already separates them), and a row of two
+/// or more has `pad` at both ends; rows still keep [`GAP`] from one another and their places on the screen. With
+/// rows of single islands this is exactly [`smooth_core::layout::rows`].
+fn fused_rows(parts: [&[Item<Island>]; 3], width: f32, margin: f32, pad: f32) -> Vec<Placed<Island>> {
+    let edge_pad = |v: &[Item<Island>]| if v.len() >= 2 { pad } else { 0.0 };
+    let span = |v: &[Item<Island>]| v.iter().map(|i| i.w).sum::<f32>() + 2.0 * edge_pad(v);
+    // A row of the bar is one block for placing the three of them, so the usual rules of `rows` still hold.
+    let sums = parts.each_ref().map(|v| {
+        let b = span(v);
+        if b > 0.0 {
+            b + GAP
+        } else {
+            0.0
+        }
+    });
+    let centred = |w: f32| ((width - w + GAP) / 2.0).round();
+    let (from, to) = (margin + sums[0], (width - margin + GAP - sums[2]).floor());
+    let starts = if from + sums[1] <= to {
+        [margin, centred(sums[1]).min(to - sums[1]).max(from), to]
+    } else {
+        let x = centred(sums[0] + sums[1] + sums[2]);
+        [x, x + sums[0], x + sums[0] + sums[1]]
+    };
+    let mut out = Vec::with_capacity(parts.iter().map(|p| p.len()).sum());
+    for (v, start) in parts.into_iter().zip(starts) {
+        let mut x = start + edge_pad(v);
+        for i in v {
+            out.push(Placed { kind: i.kind, x, w: i.w });
+            x += i.w;
+        }
+    }
+    out
+}
+
+/// Where a dragged island belongs when islands in the same row are fused, or the old rule when they are not.
+pub fn drop_at_fused(st: &State, parts: [&[Item<Island>]; 3], held: Item<Island>, x: f32, now: (usize, usize), width: f32, margin: f32) -> (usize, usize) {
+    if !st.cfg.bar.fuse_islands {
+        return smooth_core::layout::drop_at(parts, held, x, now, width, GAP, margin);
+    }
+    let mut best = now;
+    let mut least = f32::INFINITY;
+    for z in 0..3 {
+        for n in 0..=parts[z].len() {
+            let mut all = parts.map(<[_]>::to_vec);
+            all[z].insert(n, held);
+            let before: usize = all[..z].iter().map(Vec::len).sum();
+            let p = fused_rows([&all[0], &all[1], &all[2]], width, margin, FUSE_PAD)[before + n];
+            let d = (p.x + p.w / 2.0 - x).abs() - if (z, n) == now { 1.0 } else { 0.0 };
+            if d < least {
+                least = d;
+                best = (z, n);
+            }
+        }
+    }
+    best
 }
 
 /// Places in units of the interface, on a screen of `w`×`h` such units, in the order one reads, or from top to bottom. Fills
@@ -77,7 +165,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = long(*ctx, Island::Apps);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    // A fused row is laid out as one block. While a panel grows out of an island, the glass is separate again and
+    // the old spacing (with room for the growing island) applies.
+    let fused = bar.fuse_islands && grown.is_none();
+    let mut placed = if fused { fused_rows([&left, &middle, &right], width, margin, FUSE_PAD) } else { rows([&left, &middle, &right], width, GAP, margin) };
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
@@ -582,6 +673,84 @@ mod tests {
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
     #[test]
+    fn each_row_fuses_into_one_capsule_around_its_islands() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        spread(&mut st);
+        st.cfg.bar.fuse_islands = true;
+        let v = islands(&st, &sh, &mut ctx, None);
+        let rows = capsules(&st, v.iter().copied());
+        assert!(rows.iter().all(Option::is_some), "left, middle and right each have islands: {rows:?}");
+        for (i, r) in &v {
+            let k = Bar::ZONES.iter().position(|z| *z == st.cfg.bar.zone(*i).unwrap()).unwrap();
+            let h = rows[k].unwrap();
+            assert!(h.x <= r.x && h.y <= r.y && h.right() >= r.right() && h.bottom() >= r.bottom(), "{i:?}: {r:?} in {h:?}");
+        }
+        // The pill is alone in the middle and keeps its own shape; the capsules of rows with more than one island reach
+        // FUSE_PAD past their first and last one.
+        let pill = v.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+        assert_eq!(rows[1], Some(pill));
+        for k in [0, 2] {
+            let members: Vec<_> = v.iter().filter(|(i, _)| Bar::ZONES.iter().position(|z| *z == st.cfg.bar.zone(*i).unwrap()) == Some(k)).collect();
+            let pad = if members.len() >= 2 { FUSE_PAD } else { 0.0 };
+            assert_eq!(rows[k].unwrap().x, members.iter().map(|m| m.1.x).fold(f32::INFINITY, f32::min) - pad);
+            assert_eq!(rows[k].unwrap().right(), members.iter().map(|m| m.1.right()).fold(f32::NEG_INFINITY, f32::max) + pad);
+        }
+        assert!(rows[0].unwrap().w > rows[1].unwrap().w && rows[2].unwrap().w > rows[0].unwrap().w);
+        // What is left out makes the capsule around the rest, and an empty row has none.
+        let without = capsules(&st, v.iter().copied().filter(|(i, _)| *i != Island::Pill && *i != Island::ShowDesktop));
+        assert_eq!(without[1], None);
+        assert!(without[2].unwrap().right() < rows[2].unwrap().right());
+    }
+
+    #[test]
+    fn fused_rows_sit_tight_inside_and_keep_their_padding_at_the_ends() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.fuse_islands = true;
+        st.cfg.bar.order = vec![Island::Start, Island::Search, Island::Desktops, Island::Apps];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        let row = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(row.iter().map(|r| r.0).collect::<Vec<_>>(), [Island::Start, Island::Search, Island::Desktops, Island::Apps]);
+        // No leftover gaps between the capsules: each island begins where the one before it ends.
+        for pair in row.windows(2) {
+            assert_eq!(pair[0].1.right(), pair[1].1.x, "{:?} then {:?}", pair[0].0, pair[1].0);
+        }
+        let capsule = capsules(&st, row.iter().copied())[1].unwrap();
+        assert_eq!(capsule.x, row[0].1.x - FUSE_PAD);
+        assert_eq!(capsule.right(), row[3].1.right() + FUSE_PAD);
+        assert!((capsule.cx() - ctx.w / 2.0).abs() <= 1.0, "the fused row is centred as a whole: {capsule:?}");
+        // With the row unfused, the same islands stand GAP apart again, and the apps keep their own 5 px ends.
+        st.cfg.bar.fuse_islands = false;
+        let loose = islands(&st, &sh, &mut ctx, None);
+        for pair in loose.windows(2) {
+            assert_eq!(pair[0].1.right() + GAP, pair[1].1.x);
+        }
+        let own = bar::size(&st, &sh, ctx, Island::Apps).0;
+        st.cfg.bar.fuse_islands = true;
+        let tight = bar::size(&st, &sh, ctx, Island::Apps).0;
+        assert_eq!(own - tight, 10.0, "a fused apps row drops the 5 px at either end of its own capsule");
+        // A dragged island is judged against the fused places as well.
+        let parts: Vec<Vec<Item<Island>>> =
+            (0..3).map(|k| row.iter().filter(|r| Bar::ZONES.iter().position(|z| *z == st.cfg.bar.zone(r.0).unwrap()) == Some(k)).map(|r| Item { kind: r.0, w: r.1.w }).collect()).collect();
+        let held = Item { kind: Island::Apps, w: row[3].1.w };
+        let others: Vec<Vec<Item<Island>>> = parts.iter().map(|v| v.iter().copied().filter(|i| i.kind != Island::Apps).collect()).collect();
+        let near = |x: f32| drop_at_fused(&st, [&others[0], &others[1], &others[2]], held, x, (1, 3), ctx.w, st.cfg.bar.distance);
+        assert_eq!(near(row[3].1.x + row[3].1.w / 2.0), (1, 3), "at its own place it stays last");
+        assert_eq!(near(row[0].1.x - 20.0), (1, 0), "left of Start, it comes first");
+        // On an upright bar the same row runs down the column: the tight spacing and end pads turn with it.
+        st.cfg.bar.edge = Edge::Left;
+        let mut ctx = Ctx { w: 1080.0, h: 1920.0, ..ctx };
+        let col = islands(&st, &sh, &mut ctx, None);
+        for pair in col.windows(2) {
+            assert_eq!(pair[0].1.bottom(), pair[1].1.y, "no gap between fused islands down the column");
+        }
+        let capsule = capsules(&st, col.iter().copied())[1].unwrap();
+        assert_eq!((capsule.y, capsule.bottom()), (col[0].1.y - FUSE_PAD, col[3].1.bottom() + FUSE_PAD));
+    }
+    #[test]
     fn islands_keep_to_their_ends_on_every_screen() {
         let sh = shared();
         for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (960.0, 540.0), (720.0, 1280.0)] {
@@ -904,7 +1073,8 @@ mod tests {
                 let pill = seat(v.iter().find(|i| i.0 == Island::Pill).unwrap().1);
                 let last = edge.turn((ctx.w, ctx.h)).0 - seat(v[v.len() - 1].1).end();
                 assert_eq!((pill.off, seat(v[0].1).at, last), (distance, distance, distance), "{edge:?}");
-                assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
+                assert_eq!(strip(&st) - pill.far(), if distance == 0.0 { 0.0 } else { 4.0 }, "the windows end just above it");
+                assert!(sink(&st) >= 0.0, "it never leaves the edge");
             }
         }
     }

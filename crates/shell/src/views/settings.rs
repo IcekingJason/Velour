@@ -91,7 +91,7 @@ pub fn body(ui: &mut Ui, p: Page) {
 
 /// Whether something is looked for, instead of a page being shown.
 pub fn finding(st: &State) -> bool {
-    !st.draft(Field::Find).trim().is_empty()
+    !st.query(Field::Find).trim().is_empty()
 }
 /// The rows of a page, or those of all pages that have to do with what is looked for. Returns the height that is left.
 fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
@@ -143,7 +143,8 @@ impl List<'_, '_, '_> {
         let Some(f) = &mut self.find else { return true };
         // Those who read about a setting in English find it in every language.
         let texts = [title, sub, f.section].map(|t| [t, english(t).unwrap_or("")]).concat();
-        if !mentions(self.ui.st.draft(Field::Find), &texts) {
+        let q = self.ui.st.query(Field::Find);
+        if !mentions(&q, &texts) {
             return false;
         }
         if let Some(p) = f.page.take() {
@@ -386,6 +387,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.fuse_islands",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -731,6 +733,7 @@ fn bar(l: &mut List) {
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
+    l.toggle(tr("Fuse islands in each row"), tr("The islands on each side share one capsule: left, middle and right"), cfg.bar.fuse_islands, |c| c.bar.fuse_islands ^= true);
     l.pick(
         tr("Background behind the bar"),
         tr("One strip of glass from side to side"),
@@ -850,7 +853,7 @@ fn islands(l: &mut List) {
             );
         }
         if i == Island::Desktops && now.is_some() {
-            l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+            l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Icon only") => Desks::Icon, tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
     // On an upright bar there is only room for the compact form.
@@ -1613,5 +1616,18 @@ mod tests {
             let (section, key) = name.split_once('.').unwrap();
             assert!(!first[section][key].is_null(), "{name}");
         }
+    }
+
+    #[test]
+    fn the_desktops_island_offers_the_icon_only_look_alongside_dots_and_numbers() {
+        use crate::ui::tests::Easel;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        st.cfg.bar.put(Island::Desktops, Some(Zone::Middle));
+        let ctx = Ctx { apps: 0, monitor: 0, w: 960.0, h: 3000.0, keyboard: None };
+        let out = Easel::new().draw(&st, ctx, (960.0, 3000.0), |ui| body(ui, Page::Islands));
+        let looks: Vec<_> = out.spots.iter().filter(|s| s.detail == tr("On the desktops island")).map(|s| s.label.clone()).collect();
+        assert_eq!(looks, [tr("Icon only"), tr("Dots"), tr("Numbers")]);
+        assert!(out.spots.iter().any(|s| s.role == Role::Radio(true) && s.label == tr("Icon only")), "icon only is the default and marked as chosen");
     }
 }
