@@ -918,10 +918,11 @@ impl App {
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
         }
-        // The second hand: a running timer, or a song that is being looked at.
+        // The second hand: a running timer, the analog clock when its panel is open, or a song that is being looked at.
         let card = self.music_card();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
+        let clock_open = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Calendar);
         if let Some(left) = running {
             if self.compact_turning() {
                 self.later(Tick::Second, 33);
@@ -939,6 +940,9 @@ impl App {
                     },
                 );
             }
+        } else if clock_open {
+            let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis() as u64);
+            self.after(Tick::Second, (1000u64.saturating_sub(into)).max(1));
         } else if (card || self.progress()) && playing {
             self.after(Tick::Second, 1000);
         }
@@ -988,6 +992,9 @@ impl App {
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Calendar) {
+                    self.st.day = self.st.today();
+                }
                 let was_day = was.div_euclid(86_400);
                 self.remind(was);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -1011,11 +1018,15 @@ impl App {
                 self.after(Tick::Clock, 1005 - into as u64);
             }
             Tick::Second => {
+                let calendar = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Calendar);
+                if calendar {
+                    self.st.now = util::local_now();
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
                 }
                 let song = self.progress() || self.music_card();
-                self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 } | if calendar { topic::CLOCK } else { 0 };
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
